@@ -26,3 +26,5 @@ android/*.jks
 # Env & Logs
 .env
 *.log
+dist/
+tmp_ui_dump/

@@ -2,6 +2,12 @@
 
 All notable changes to **DockBridge** are documented in this file.
 
+## [0.0.6] - 2026-12-11
+
+### Changed
+- **WeCom 5.0.16 Real Device Calibration**: Calibrated `rules/wecom-5.0.x.json` against live Android 11 (vivo V2054A) WeCom `5.0.16` UI hierarchy (`o7y` room title, `lc6` unread badge, `o7g` back button, `o8p` search entry).
+- **Ignore Local Build Artifacts**: Added `dist/` and `tmp_ui_dump/` to `.gitignore`.
+
 ## [0.0.5] - 2026-12-11
 
 ### Added

@@ -2,6 +2,11 @@
 
 All notable changes to **DockBridge** are documented in this file.
 
+## [0.0.16] - 2026-12-11
+
+### Fixed
+- **Album Picker `扫描文档` Skip (`type=218`)**: Skips WeCom 5.0.16's top-left `扫描文档` tile and taps the top-right checkmark circle of the first real photo tile before tapping `发送`.
+
 ## [0.0.15] - 2026-12-11
 
 ### Fixed

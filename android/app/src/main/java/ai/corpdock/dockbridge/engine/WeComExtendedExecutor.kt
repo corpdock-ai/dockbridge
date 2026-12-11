@@ -80,16 +80,26 @@ class WeComExtendedExecutor(
 
             val pickerRoot = service.rootInActiveWindow ?: return false to "未打开媒体选择器"
             if (saved.isAlbumMedia) {
+                val hasScanTile = !pickerRoot.findAccessibilityNodeInfosByText("扫描文档").isNullOrEmpty()
                 val checkboxes = core.findNodesByClass(pickerRoot, listOf("android.widget.CheckBox"))
-                val firstPick = checkboxes.firstOrNull()
-                    ?: core.findNodesByClass(pickerRoot, listOf("android.widget.ImageView")).firstOrNull { node ->
+                if (checkboxes.isNotEmpty()) {
+                    HumanGesture.tapNodeOrBounds(service, checkboxes.first())
+                } else {
+                    val dm = service.resources.displayMetrics
+                    val thumbs = core.findNodesByClass(pickerRoot, listOf("android.widget.ImageView")).filter { node ->
                         val r = android.graphics.Rect()
                         node.getBoundsInScreen(r)
-                        r.top > 200 && r.width() in 120..500 && r.height() in 120..500
+                        r.top > 180 && r.width() in 180..420 && r.height() in 180..420 &&
+                            (!hasScanTile || r.left > dm.widthPixels * 0.2f || r.top > 520)
                     }
-                    ?: return false to "未在相册中找到待发图片"
-                HumanGesture.tapNodeOrBounds(service, firstPick)
-                delay(500)
+                    val firstPhoto = thumbs.firstOrNull()
+                        ?: return false to "未在相册中找到待发图片"
+                    val pr = android.graphics.Rect()
+                    firstPhoto.getBoundsInScreen(pr)
+                    // Tap the top-right checkmark circle of the first real photo tile directly
+                    HumanGesture.tapPoint(service, pr.right - 48f, pr.top + 48f)
+                }
+                delay(600)
             } else {
                 val fileHit = pickerRoot.findAccessibilityNodeInfosByText(saved.fileName)?.firstOrNull()
                     ?: pickerRoot.findAccessibilityNodeInfosByText("手机文件")?.firstOrNull()

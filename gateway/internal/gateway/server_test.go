@@ -105,6 +105,43 @@ func TestGatewayEndToEndSendAndMultimodalReply(t *testing.T) {
 		t.Fatalf("expected exec_command, got %q", cmdEnv.Cmd)
 	}
 
+	// Simulate device command_ack and verify GET /api/v1/commands/{reqId}
+	ackPayload, _ := json.Marshal(protocol.CommandAck{ReqID: cmdEnv.ReqID, Success: true, LatencyMs: 420})
+	if err := conn.WriteJSON(protocol.Envelope{Cmd: "command_ack", ReqID: cmdEnv.ReqID, RobotID: "vivo-11", Payload: ackPayload}); err != nil {
+		t.Fatalf("write command_ack: %v", err)
+	}
+	time.Sleep(50 * time.Millisecond)
+	cmdCheckReq, _ := http.NewRequest(http.MethodGet, ts.URL+"/api/v1/commands/"+cmdEnv.ReqID, nil)
+	cmdCheckReq.Header.Set("Authorization", "Bearer secret-tok")
+	cmdCheckResp, err := http.DefaultClient.Do(cmdCheckReq)
+	if err != nil {
+		t.Fatalf("get command status: %v", err)
+	}
+	var cmdCheckBody struct {
+		Command CommandRecord `json:"command"`
+	}
+	_ = json.NewDecoder(cmdCheckResp.Body).Decode(&cmdCheckBody)
+	cmdCheckResp.Body.Close()
+	if cmdCheckBody.Command.Status != "succeeded" || cmdCheckBody.Command.LatencyMs != 420 {
+		t.Fatalf("expected succeeded ack with latency 420, got %+v", cmdCheckBody.Command)
+	}
+
+	// Test live rule hot-reload broadcast
+	reloadReq, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/v1/rules/reload", nil)
+	reloadReq.Header.Set("Authorization", "Bearer secret-tok")
+	reloadResp, err := http.DefaultClient.Do(reloadReq)
+	if err != nil {
+		t.Fatalf("reload rules: %v", err)
+	}
+	reloadResp.Body.Close()
+	if reloadResp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 on reload rules, got %d", reloadResp.StatusCode)
+	}
+	var reloadedEnv protocol.Envelope
+	if err := conn.ReadJSON(&reloadedEnv); err != nil || reloadedEnv.Cmd != "sync_rules" {
+		t.Fatalf("expected broadcast sync_rules, got %+v err=%v", reloadedEnv, err)
+	}
+
 	// 6. Simulate Android uploading an @me external group message with on-demand Base64 screenshot
 	inboundPayload, _ := json.Marshal(protocol.InboundMessage{
 		MessageID:    "msg-001",

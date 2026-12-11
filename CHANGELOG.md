@@ -2,6 +2,19 @@
 
 All notable changes to **DockBridge** are documented in this file.
 
+## [0.0.2] - 2026-12-11
+
+### Added
+- **Android Stable RPA Core (`android/`)**:
+  - `HumanGesture`: jittered tap fallback (`dispatchGesture`) for non-clickable wrapper nodes and quadratic Bezier swipe helper.
+  - `PopupGuard`: automatic dismissal of incoming voice/video calls and WeCom update/permission popups for 24x7 unattended stability.
+  - `MessageTracker`: SHA-256 fingerprint TTL cache preventing duplicate inbound uploads and infinite self-reply loops.
+  - `CommandRegistry`: extensible plugin command dispatcher (registered `203` send text/@ and `500` status probe; ready for future WorkTool-compatible handlers).
+  - Dual-strategy text input (`ACTION_SET_TEXT` with automatic `ClipboardManager` + `ACTION_PASTE` fallback) and automatic home-tab recovery on failure.
+- **Go Gateway Observability (`gateway/`)**:
+  - Command execution receipt tracking (`GET /api/v1/commands/{reqId}`) updated live from device `command_ack` frames.
+  - End-to-end race tests covering command ack tracking and `POST /api/v1/rules/reload` live broadcast.
+
 ## [0.0.1] - 2026-12-11
 
 ### Added

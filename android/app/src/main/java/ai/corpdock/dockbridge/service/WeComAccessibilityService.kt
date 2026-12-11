@@ -88,7 +88,7 @@ class WeComAccessibilityService : AccessibilityService() {
                 delay(ruleConfig.polling.scanIntervalMs.coerceAtLeast(1000))
                 if (queueEngine.isBusy) continue
                 try {
-                    if (executor.guardRejectIncomingCall()) continue
+                    if (executor.runGuards()) continue
                     val inbound = executor.scanHomeForAtMeAndRead()
                     if (inbound != null) {
                         LogBus.append("捕获新消息 [${inbound.roomName}] 图=${inbound.imagesBase64.size} 字=${inbound.spoken.take(24)}")

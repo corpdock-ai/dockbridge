@@ -1,6 +1,9 @@
 package ai.corpdock.dockbridge.engine
 
 import android.accessibilityservice.AccessibilityService
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.os.Bundle
 import android.view.accessibility.AccessibilityNodeInfo
 import ai.corpdock.dockbridge.config.LogBus
@@ -12,36 +15,28 @@ import java.util.UUID
 import kotlin.random.Random
 
 /**
- * Rule-driven WeCom UI Accessibility executor (zero Hook, zero memory patching).
+ * Rule-driven WeCom UI Accessibility executor (v0.0.2).
+ * Integrates HumanGesture fallback, PopupGuard, MessageTracker anti-loop,
+ * dual-strategy text input (SET_TEXT + Clipboard PASTE), and CommandRegistry.
  */
 class WeComExecutor(
     private val service: AccessibilityService,
     private val ruleProvider: () -> RuleConfig,
     private val robotIdProvider: () -> String
 ) {
-    /**
-     * Guard: auto-reject incoming voice/video calls so unattended devices never freeze on a call screen.
-     */
-    fun guardRejectIncomingCall(): Boolean {
-        val rule = ruleProvider()
-        if (!rule.guards.autoRejectCall) return false
-        val root = service.rootInActiveWindow ?: return false
-        for (kw in rule.guards.rejectCallTexts) {
-            val nodes = root.findAccessibilityNodeInfosByText(kw)
-            val target = nodes.firstOrNull { it.isClickable || it.parent?.isClickable == true }
-            if (target != null) {
-                clickSelfOrParent(target)
-                LogBus.append("防卡死守卫：自动挂断语音/视频来电 ($kw)")
-                return true
-            }
+    private val tracker = MessageTracker()
+    val registry = CommandRegistry()
+
+    init {
+        registry.register(203) { item -> sendTextCommand(item) }
+        registry.register(500) { _ ->
+            val rule = ruleProvider()
+            true to "online; rule=${rule.ruleVersion}; supported=${registry.supportedTypes()}"
         }
-        return false
     }
 
-    /**
-     * Scans the WeCom home chat list for an "[有人@我]" item, opens it, reads text nodes (0 OCR),
-     * optionally captures on-demand screenshots if images are present, then navigates back home.
-     */
+    suspend fun runGuards(): Boolean = PopupGuard.handleBlockingScreens(service, ruleProvider())
+
     suspend fun scanHomeForAtMeAndRead(): InboundMessage? {
         val rule = ruleProvider()
         val root = service.rootInActiveWindow ?: return null
@@ -62,13 +57,19 @@ class WeComExecutor(
             rule.guards.atMeKeywords.none { kw -> t.contains(kw) } && t.length in 1..40
         } ?: "未知群聊"
 
-        if (!clickSelfOrParent(hitNode)) return null
+        if (!HumanGesture.tapNodeOrBounds(service, hitNode)) return null
         delay(rule.polling.postClickDelayMs)
 
         val chatRoot = service.rootInActiveWindow ?: return null
         val allTexts = collectTexts(chatRoot)
             .filter { it.isNotBlank() && it != rule.selectors.homeTabMessageText }
         val roomTitle = readRoomTitle(chatRoot, rule) ?: guessedRoom
+        val spoken = allTexts.lastOrNull() ?: ""
+
+        if (!tracker.shouldReportInbound(roomTitle, spoken)) {
+            navigateBackToHome(rule)
+            return null
+        }
 
         val imageNodes = findNodesByClass(chatRoot, rule.selectors.imageNodeClasses)
             .filter { node ->
@@ -85,9 +86,7 @@ class WeComExecutor(
             }
         }
 
-        val spoken = allTexts.lastOrNull() ?: ""
         val contextLines = allTexts.takeLast(12)
-
         navigateBackToHome(rule)
 
         return InboundMessage(
@@ -105,14 +104,17 @@ class WeComExecutor(
         )
     }
 
-    /**
-     * Executes a single queued command (MVP: type 203 send text / @member).
-     */
     suspend fun executeCommand(item: RawCommandItem): Pair<Boolean, String> {
-        val rule = ruleProvider()
-        if (item.type != 203) {
-            return false to "MVP 暂仅启用 type=203 发消息，后续按插件扩展 (got type=${item.type})"
+        val (ok, err) = registry.dispatch(item)
+        if (!ok) {
+            // Auto-recover to home tab so a single failed command never blocks subsequent ones
+            navigateBackToHome(ruleProvider())
         }
+        return ok to err
+    }
+
+    private suspend fun sendTextCommand(item: RawCommandItem): Pair<Boolean, String> {
+        val rule = ruleProvider()
         if (item.titleList.isEmpty() || item.receivedContent.isBlank()) {
             return false to "titleList 或 receivedContent 为空"
         }
@@ -122,8 +124,7 @@ class WeComExecutor(
         delay(Random.nextLong(minDelay, maxDelay))
 
         for (targetTitle in item.titleList) {
-            val opened = openRoomBySearch(targetTitle, rule)
-            if (!opened) {
+            if (!openRoomBySearch(targetTitle, rule)) {
                 return false to "未能通过搜索打开目标会话: $targetTitle"
             }
             delay(rule.polling.postClickDelayMs)
@@ -142,25 +143,36 @@ class WeComExecutor(
                 append(item.receivedContent)
             }
 
-            val args = Bundle().apply {
-                putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, finalText)
+            if (!inputTextWithFallback(inputNode, finalText)) {
+                return false to "向输入框写入文本失败（SET_TEXT 与剪贴板粘贴均失败）"
             }
-            inputNode.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
-            val setOk = inputNode.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
-            if (!setOk) {
-                return false to "向输入框写入文本失败"
-            }
-            delay(300)
+            delay(320)
 
             val refreshedRoot = service.rootInActiveWindow ?: chatRoot
             val sendBtn = findFirstByTexts(refreshedRoot, rule.selectors.sendButtonTexts)
                 ?: return false to "未找到发送按钮 (${rule.selectors.sendButtonTexts})"
-            clickSelfOrParent(sendBtn)
+            HumanGesture.tapNodeOrBounds(service, sendBtn)
             delay(400)
+
+            tracker.recordSelfSent(targetTitle, finalText)
             LogBus.append("已发送消息至 [$targetTitle] (${finalText.length} 字)")
             navigateBackToHome(rule)
         }
         return true to ""
+    }
+
+    private fun inputTextWithFallback(inputNode: AccessibilityNodeInfo, text: String): Boolean {
+        inputNode.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+        val args = Bundle().apply {
+            putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
+        }
+        if (inputNode.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) {
+            return true
+        }
+        // Fallback: ClipboardManager + ACTION_PASTE for WeCom versions blocking ACTION_SET_TEXT
+        val cm = service.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return false
+        cm.setPrimaryClip(ClipData.newPlainText("dockbridge", text))
+        return inputNode.performAction(AccessibilityNodeInfo.ACTION_PASTE)
     }
 
     private suspend fun openRoomBySearch(targetTitle: String, rule: RuleConfig): Boolean {
@@ -168,16 +180,12 @@ class WeComExecutor(
         val searchEntry = findFirstByContentDesc(root, rule.selectors.searchEntryDesc)
             ?: findFirstByTexts(root, rule.selectors.searchEntryDesc)
             ?: return false
-        clickSelfOrParent(searchEntry)
+        HumanGesture.tapNodeOrBounds(service, searchEntry)
         delay(rule.polling.postClickDelayMs)
 
         val searchRoot = service.rootInActiveWindow ?: return false
         val edit = findFirstByClass(searchRoot, rule.selectors.searchInputClass) ?: return false
-        val args = Bundle().apply {
-            putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, targetTitle)
-        }
-        edit.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
-        edit.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+        if (!inputTextWithFallback(edit, targetTitle)) return false
         delay(900)
 
         val resultRoot = service.rootInActiveWindow ?: return false
@@ -185,20 +193,22 @@ class WeComExecutor(
         val targetNode = matches.firstOrNull { node ->
             node.className?.toString() != rule.selectors.searchInputClass
         } ?: return false
-        return clickSelfOrParent(targetNode)
+        return HumanGesture.tapNodeOrBounds(service, targetNode)
     }
 
     private suspend fun navigateBackToHome(rule: RuleConfig) {
-        repeat(2) {
+        repeat(3) {
             val root = service.rootInActiveWindow ?: return
+            val hasHomeTab = root.findAccessibilityNodeInfosByText(rule.selectors.homeTabMessageText)
+                ?.any { it.text?.toString()?.trim() == rule.selectors.homeTabMessageText } == true
+            if (hasHomeTab) return
             val backBtn = findFirstByContentDesc(root, rule.selectors.backButtonDescs)
             if (backBtn != null) {
-                clickSelfOrParent(backBtn)
-                delay(350)
+                HumanGesture.tapNodeOrBounds(service, backBtn)
             } else {
                 service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
-                delay(350)
             }
+            delay(350)
         }
     }
 
@@ -209,19 +219,6 @@ class WeComExecutor(
             if (!txt.isNullOrEmpty()) return txt
         }
         return null
-    }
-
-    private fun clickSelfOrParent(node: AccessibilityNodeInfo): Boolean {
-        var cur: AccessibilityNodeInfo? = node
-        var depth = 0
-        while (cur != null && depth < 6) {
-            if (cur.isClickable) {
-                return cur.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-            }
-            cur = cur.parent
-            depth++
-        }
-        return false
     }
 
     private fun findFirstByClass(root: AccessibilityNodeInfo, className: String): AccessibilityNodeInfo? {

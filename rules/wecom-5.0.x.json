@@ -14,6 +14,7 @@
   "guards": {
     "auto_reject_call": true,
     "reject_call_texts": ["挂断", "拒绝", "取消"],
+    "popup_dismiss_texts": ["暂不更新", "以后再说", "我知道了", "跳过"],
     "at_me_keywords": ["[有人@我]", "[有人@我] "]
   },
   "selectors": {

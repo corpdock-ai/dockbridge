@@ -29,6 +29,17 @@ type DeviceInfo struct {
 	LastSeenAt  time.Time `json:"last_seen_at"`
 }
 
+// CommandRecord tracks the lifecycle of an outbound command pushed to an Android device.
+type CommandRecord struct {
+	ReqID      string    `json:"req_id"`
+	RobotID    string    `json:"robot_id"`
+	Status     string    `json:"status"` // queued | succeeded | failed
+	ErrorMsg   string    `json:"error_msg,omitempty"`
+	LatencyMs  int64     `json:"latency_ms,omitempty"`
+	CreatedAt  time.Time `json:"created_at"`
+	UpdatedAt  time.Time `json:"updated_at"`
+}
+
 type deviceConn struct {
 	robotID     string
 	remoteAddr  string
@@ -62,9 +73,10 @@ type Server struct {
 	dispatcher *bridge.Dispatcher
 	upgrader   websocket.Upgrader
 
-	mu      sync.RWMutex
-	devices map[string]*deviceConn
-	rules   json.RawMessage
+	mu       sync.RWMutex
+	devices  map[string]*deviceConn
+	rules    json.RawMessage
+	commands map[string]*CommandRecord
 }
 
 func NewServer(cfg Config) (*Server, error) {
@@ -75,7 +87,8 @@ func NewServer(cfg Config) (*Server, error) {
 			WriteBufferSize: 64 << 10,
 			CheckOrigin:     func(r *http.Request) bool { return true },
 		},
-		devices: make(map[string]*deviceConn),
+		devices:  make(map[string]*deviceConn),
+		commands: make(map[string]*CommandRecord),
 	}
 	if err := s.ReloadRules(); err != nil && cfg.RulesPath != "" {
 		log.Printf("[dockbridge] warning: could not load rules from %s: %v", cfg.RulesPath, err)
@@ -127,6 +140,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/devices", s.withAuth(s.handleListDevices))
 	mux.HandleFunc("GET /api/v1/rules", s.withAuth(s.handleGetRules))
 	mux.HandleFunc("POST /api/v1/rules/reload", s.withAuth(s.handleReloadRules))
+	mux.HandleFunc("GET /api/v1/commands/{reqId}", s.withAuth(s.handleGetCommand))
 	mux.HandleFunc("POST /wework/sendRawMessage", s.withAuth(s.handleSendRawMessage))
 	mux.HandleFunc("POST /api/v1/send", s.withAuth(s.handleSendRawMessage))
 	return mux
@@ -218,6 +232,22 @@ func (s *Server) handleReloadRules(w http.ResponseWriter, _ *http.Request) {
 	})
 }
 
+func (s *Server) handleGetCommand(w http.ResponseWriter, r *http.Request) {
+	reqID := strings.TrimSpace(r.PathValue("reqId"))
+	s.mu.RLock()
+	rec, ok := s.commands[reqID]
+	var cp CommandRecord
+	if ok {
+		cp = *rec
+	}
+	s.mu.RUnlock()
+	if !ok {
+		writeJSON(w, http.StatusNotFound, map[string]any{"code": 404, "message": "command not found"})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"code": 200, "command": cp})
+}
+
 func (s *Server) handleSendRawMessage(w http.ResponseWriter, r *http.Request) {
 	robotID := strings.TrimSpace(r.URL.Query().Get("robotId"))
 	if robotID == "" {
@@ -279,6 +309,23 @@ func (s *Server) DispatchRawCommands(robotID string, items []protocol.RawCommand
 	if err := dev.sendJSON(env); err != nil {
 		return "", fmt.Errorf("push to device %q failed: %w", robotID, err)
 	}
+	now := time.Now().UTC()
+	s.mu.Lock()
+	if len(s.commands) >= 512 {
+		for k, v := range s.commands {
+			if now.Sub(v.UpdatedAt) > 30*time.Minute {
+				delete(s.commands, k)
+			}
+		}
+	}
+	s.commands[reqID] = &CommandRecord{
+		ReqID:     reqID,
+		RobotID:   robotID,
+		Status:    "queued",
+		CreatedAt: now,
+		UpdatedAt: now,
+	}
+	s.mu.Unlock()
 	return reqID, nil
 }
 
@@ -379,6 +426,18 @@ func (s *Server) handleDeviceWS(w http.ResponseWriter, r *http.Request) {
 		case "command_ack":
 			var ack protocol.CommandAck
 			if err := json.Unmarshal(env.Payload, &ack); err == nil {
+				s.mu.Lock()
+				if rec, ok := s.commands[ack.ReqID]; ok {
+					if ack.Success {
+						rec.Status = "succeeded"
+					} else {
+						rec.Status = "failed"
+					}
+					rec.ErrorMsg = ack.ErrorMsg
+					rec.LatencyMs = ack.LatencyMs
+					rec.UpdatedAt = time.Now().UTC()
+				}
+				s.mu.Unlock()
 				log.Printf("[dockbridge] command_ack robot=%s req=%s ok=%v err=%s", robotID, ack.ReqID, ack.Success, ack.ErrorMsg)
 			}
 		}

@@ -61,6 +61,7 @@ data class PollingConfig(
 data class GuardsConfig(
     @SerializedName("auto_reject_call") val autoRejectCall: Boolean = true,
     @SerializedName("reject_call_texts") val rejectCallTexts: List<String> = listOf("挂断", "拒绝", "取消"),
+    @SerializedName("popup_dismiss_texts") val popupDismissTexts: List<String> = listOf("暂不更新", "以后再说", "我知道了", "跳过"),
     @SerializedName("at_me_keywords") val atMeKeywords: List<String> = listOf("[有人@我]")
 )
 

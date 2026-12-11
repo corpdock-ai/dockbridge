@@ -2,6 +2,12 @@
 
 All notable changes to **DockBridge** are documented in this file.
 
+## [0.0.5] - 2026-12-11
+
+### Added
+- **Automated APK Artifacts & GitHub Releases**: CI now uploads `app-debug.apk` on every build and automatically publishes `dockbridge-vX.Y.Z-debug.apk` to GitHub Releases when pushing version tags.
+- **CI Cache Fix**: Configured `cache-dependency-path: gateway/go.sum` for Go gateway builds.
+
 ## [0.0.4] - 2026-12-11
 
 ### Added

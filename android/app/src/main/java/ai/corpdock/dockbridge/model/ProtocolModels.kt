@@ -29,16 +29,22 @@ data class RawCommandItem(
     @SerializedName("titleList") val titleList: List<String> = emptyList(),
     @SerializedName("receivedContent") val receivedContent: String = "",
     @SerializedName("atList") val atList: List<String> = emptyList(),
+    @SerializedName("groupName") val groupName: String = "",
+    @SerializedName("objectName") val objectName: String = "",
+    @SerializedName("originalContent") val originalContent: String = "",
+    @SerializedName("fileUrl") val fileUrl: String = "",
+    @SerializedName("fileType") val fileType: String = "",
     @SerializedName("imageBase64") val imageBase64: String = "",
-    @SerializedName("imageUrl") val imageUrl: String = "",
-    @SerializedName("up") val priorityHigh: Boolean = false
+    @SerializedName("up") val priorityHigh: Boolean = false,
+    @SerializedName("priority") val priority: Int = 0
 )
 
 data class CommandAck(
     @SerializedName("req_id") val reqId: String,
     @SerializedName("success") val success: Boolean,
     @SerializedName("error_msg") val errorMsg: String = "",
-    @SerializedName("latency_ms") val latencyMs: Long = 0
+    @SerializedName("latency_ms") val latencyMs: Long = 0,
+    @SerializedName("raw_msg") val rawMsg: String = ""
 )
 
 data class RuleConfig(

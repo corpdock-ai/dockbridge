@@ -2,6 +2,11 @@
 
 All notable changes to **DockBridge** are documented in this file.
 
+## [0.0.12] - 2026-12-11
+
+### Added
+- **Android WorkTool Core Commands**: Added `type=238` (batch sequential text send), `type=223` (switch enterprise via WeCom 5.0.16 drawer), `type=304`/`305` (clear all / cancel specific queued command by `messageId`), `type=513` (query live Android device battery/memory/WeCom resources), `type=515` (query group title & external subtitle), and numeric `priority (0–10000)` + `up` queue ordering.
+
 ## [0.0.11] - 2026-12-11
 
 ### Added

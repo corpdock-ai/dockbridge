@@ -63,9 +63,17 @@ class WeComAccessibilityService : AccessibilityService() {
         )
 
         queueEngine = TaskQueueEngine(
-            onExecute = { queued -> executor.executeCommand(queued.item) },
+            onExecute = { queued ->
+                when (queued.item.type) {
+                    304 -> true to "cleared=${queueEngine.clear()}"
+                    305 -> true to "cancelled=${queueEngine.cancelByReqId(queued.item.originalContent)}"
+                    else -> executor.executeCommand(queued.item)
+                }
+            },
             onAck = { reqId, ok, err, latency ->
-                gatewayClient.sendAck(CommandAck(reqId, ok, err, latency))
+                val raw = if (ok) err else ""
+                val errMsg = if (ok) "" else err
+                gatewayClient.sendAck(CommandAck(reqId, ok, errMsg, latency, raw))
             }
         )
         queueEngine.start()

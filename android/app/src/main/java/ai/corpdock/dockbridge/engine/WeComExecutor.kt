@@ -29,10 +29,14 @@ class WeComExecutor(
 
     init {
         registry.register(203) { item -> sendTextCommand(item) }
+        registry.register(223) { item -> switchCorpCommand(item) }
+        registry.register(238) { item -> sendBatchTextsCommand(item) }
         registry.register(500) { _ ->
             val rule = ruleProvider()
             true to "online; rule=${rule.ruleVersion}; supported=${registry.supportedTypes()}"
         }
+        registry.register(513) { _ -> queryDeviceResourcesCommand() }
+        registry.register(515) { item -> queryGroupNameCommand(item) }
     }
 
     suspend fun runGuards(): Boolean = PopupGuard.handleBlockingScreens(service, ruleProvider())
@@ -160,6 +164,81 @@ class WeComExecutor(
             navigateBackToHome(rule)
         }
         return true to ""
+    }
+
+    /**
+     * WorkTool type=238: batch sequential text messages (receivedContent is a JSON array string).
+     */
+    private suspend fun sendBatchTextsCommand(item: RawCommandItem): Pair<Boolean, String> {
+        val gson = com.google.gson.Gson()
+        val texts: List<String> = runCatching {
+            val type = object : com.google.gson.reflect.TypeToken<List<String>>() {}.type
+            gson.fromJson<List<String>>(item.receivedContent, type)
+        }.getOrNull() ?: return false to "type=238 的 receivedContent 必须是 JSON 字符串数组"
+        if (texts.isEmpty()) return false to "type=238 文本数组为空"
+        for (txt in texts) {
+            if (txt.isBlank()) continue
+            val (ok, err) = sendTextCommand(item.copy(type = 203, receivedContent = txt))
+            if (!ok) return false to err
+        }
+        return true to "sent_batch=${texts.size}"
+    }
+
+    /**
+     * WorkTool type=223: switch enterprise via WeCom 5.0.16 top-left drawer (o97 -> corp name).
+     */
+    private suspend fun switchCorpCommand(item: RawCommandItem): Pair<Boolean, String> {
+        val corpName = item.objectName.trim()
+        if (corpName.isEmpty()) return false to "objectName（目标企业名）为空"
+        val rule = ruleProvider()
+        ensureWeComForeground(rule)
+        navigateBackToHome(rule)
+        val root = service.rootInActiveWindow ?: return false to "无法获取企微窗口"
+        val menuBtn = findFirstByIds(root, listOf("com.tencent.wework:id/o97"))
+            ?: findFirstByContentDesc(root, listOf("菜单"))
+            ?: return false to "未找到左上角企业切换菜单按钮"
+        HumanGesture.tapNodeOrBounds(service, menuBtn)
+        delay(800)
+        val drawerRoot = service.rootInActiveWindow ?: return false to "侧边栏未打开"
+        val target = drawerRoot.findAccessibilityNodeInfosByText(corpName)
+            ?.firstOrNull { it.text?.toString()?.trim() == corpName }
+            ?: return false to "未在企业列表找到: $corpName"
+        HumanGesture.tapNodeOrBounds(service, target)
+        delay(1200)
+        LogBus.append("已切换企业至 [$corpName]")
+        return true to "switched=$corpName"
+    }
+
+    /**
+     * WorkTool type=513: query live Android device hardware & WeCom status.
+     */
+    private fun queryDeviceResourcesCommand(): Pair<Boolean, String> {
+        val rt = Runtime.getRuntime()
+        val usedMb = (rt.totalMemory() - rt.freeMemory()) / (1024 * 1024)
+        val bm = service.getSystemService(Context.BATTERY_SERVICE) as? android.os.BatteryManager
+        val battery = bm?.getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY) ?: -1
+        val wecomVer = runCatching {
+            service.packageManager.getPackageInfo("com.tencent.wework", 0).versionName ?: "unknown"
+        }.getOrDefault("unknown")
+        val info = """{"android":"${android.os.Build.VERSION.RELEASE}","model":"${android.os.Build.MODEL}","battery":$battery,"jvmUsedMb":$usedMb,"wecomVersion":"$wecomVer","ruleVersion":"${ruleProvider().ruleVersion}"}"""
+        return true to info
+    }
+
+    /**
+     * WorkTool type=515: query group title & external subtitle.
+     */
+    private suspend fun queryGroupNameCommand(item: RawCommandItem): Pair<Boolean, String> {
+        val target = item.groupName.ifBlank { item.titleList.firstOrNull().orEmpty() }.trim()
+        if (target.isEmpty()) return false to "groupName 为空"
+        val rule = ruleProvider()
+        ensureWeComForeground(rule)
+        if (!openRoomDirectOrSearch(target, rule)) return false to "未能打开群聊: $target"
+        delay(rule.polling.postClickDelayMs)
+        val root = service.rootInActiveWindow ?: return false to "无法获取群聊窗口"
+        val title = readRoomTitle(root, rule) ?: target
+        val sub = findFirstByIds(root, listOf("com.tencent.wework:id/o88"))?.text?.toString()?.trim().orEmpty()
+        navigateBackToHome(rule)
+        return true to """{"groupName":"$title","groupRemark":"$sub"}"""
     }
 
     private fun inputTextWithFallback(inputNode: AccessibilityNodeInfo, text: String): Boolean {

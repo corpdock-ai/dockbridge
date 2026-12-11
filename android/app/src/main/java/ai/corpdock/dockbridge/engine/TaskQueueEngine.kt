@@ -65,10 +65,24 @@ class TaskQueueEngine(
 
     fun enqueue(reqId: String, items: List<RawCommandItem>) {
         items.forEach { item ->
-            val prio = if (item.priorityHigh) 0 else 1
+            // WorkTool priority: up=true jumps to top, otherwise higher priority (0..10000) runs earlier
+            val prio = if (item.priorityHigh) -1 else (10000 - item.priority.coerceIn(0, 10000))
             queue.offer(QueuedCommand(reqId, item, prio, seqGen.incrementAndGet()))
         }
         LogBus.append("入队 ${items.size} 条指令，当前队列待执行: ${queue.size}")
+    }
+
+    fun cancelByReqId(targetReqId: String): Int {
+        var removed = 0
+        val iter = queue.iterator()
+        while (iter.hasNext()) {
+            if (iter.next().reqId == targetReqId) {
+                iter.remove()
+                removed++
+            }
+        }
+        LogBus.append("按 messageId 取消指令 [$targetReqId]: 移除 $removed 条")
+        return removed
     }
 
     fun clear(): Int {

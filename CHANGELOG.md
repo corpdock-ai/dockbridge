@@ -2,6 +2,13 @@
 
 All notable changes to **DockBridge** are documented in this file.
 
+## [0.0.17] - 2026-12-11
+
+### Fixed
+- **Group Creation Search Pick (`type=206`)**: Opens the top-right `o8p` search icon on WeCom 5.0.16 `发起群聊` before searching each member in `selectList`, strictly matching requested names only.
+- **Page-2 File Picker (`type=218`)**: Automatically swipes left on the `+` panel to reach page 2 `文件` when sending non-image files.
+- **Storage Cleanup (`type=237`) & Promo Popup Guard**: Added `空间管理` / `聊天记录和文件` aliases and `"稍后"` to `popup_dismiss_texts`.
+
 ## [0.0.16] - 2026-12-11
 
 ### Fixed

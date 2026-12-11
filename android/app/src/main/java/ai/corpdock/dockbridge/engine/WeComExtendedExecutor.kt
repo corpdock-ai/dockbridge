@@ -72,9 +72,24 @@ class WeComExtendedExecutor(
 
             val panelRoot = service.rootInActiveWindow ?: return false to "未打开底部功能面板"
             val entryTexts = if (saved.isAlbumMedia) listOf("图片", "相册", "照片") else listOf("文件")
-            val entryNode = core.findFirstByTexts(panelRoot, entryTexts)
+            var entryNode = core.findFirstByTexts(panelRoot, entryTexts)
                 ?: core.findFirstByContentDesc(panelRoot, entryTexts)
-                ?: return false to "未在功能面板找到 ${entryTexts.first()} 入口"
+            if (entryNode == null && !saved.isAlbumMedia) {
+                // WeCom 5.0.16 puts '文件' on page 2 of the '+' panel — swipe left once
+                val dm = service.resources.displayMetrics
+                HumanGesture.swipeHuman(
+                    service,
+                    dm.widthPixels * 0.85f, dm.heightPixels * 0.78f,
+                    dm.widthPixels * 0.15f, dm.heightPixels * 0.78f
+                )
+                delay(700)
+                val page2 = service.rootInActiveWindow ?: panelRoot
+                entryNode = core.findFirstByTexts(page2, entryTexts)
+                    ?: core.findFirstByContentDesc(page2, entryTexts)
+            }
+            if (entryNode == null) {
+                return false to "未在功能面板找到 ${entryTexts.first()} 入口"
+            }
             HumanGesture.tapNodeOrBounds(service, entryNode)
             delay(1000)
 
@@ -318,21 +333,44 @@ class WeComExtendedExecutor(
         HumanGesture.tapNodeOrBounds(service, startGroup)
         delay(900)
 
+        var pickedCount = 0
         for (member in members) {
             val pickRoot = service.rootInActiveWindow ?: break
-            val searchEdit = core.findFirstByClass(pickRoot, "android.widget.EditText")
-            if (searchEdit != null) {
-                core.inputTextWithFallback(searchEdit, member)
-                delay(700)
+            // WeCom 5.0.16 '发起群聊' hides the search input behind the top-right magnifying glass (o8p)
+            var searchEdit = core.findFirstByIds(pickRoot, rule.selectors.searchInputIds)
+                ?: core.findFirstByClass(pickRoot, "android.widget.EditText")
+                ?: core.findFirstByClass(pickRoot, "android.widget.SearchView")
+            if (searchEdit == null) {
+                val searchIcon = core.findFirstByIds(pickRoot, listOf("com.tencent.wework:id/o8p"))
+                    ?: core.findFirstByContentDesc(pickRoot, listOf("搜索", "Search"))
+                if (searchIcon != null) {
+                    HumanGesture.tapNodeOrBounds(service, searchIcon)
+                    delay(600)
+                    val sRoot = service.rootInActiveWindow ?: break
+                    searchEdit = core.findFirstByIds(sRoot, rule.selectors.searchInputIds)
+                        ?: core.findFirstByClass(sRoot, "android.widget.EditText")
+                        ?: core.findFirstByClass(sRoot, "android.widget.SearchView")
+                }
             }
+            if (searchEdit == null) continue
+            core.inputTextWithFallback(searchEdit, member)
+            delay(800)
+
             val resRoot = service.rootInActiveWindow ?: break
-            val hit = resRoot.findAccessibilityNodeInfosByText(member)?.firstOrNull {
-                it.className?.toString() != "android.widget.EditText"
+            val hit = resRoot.findAccessibilityNodeInfosByText(member)?.firstOrNull { node ->
+                val cls = node.className?.toString() ?: ""
+                val txt = node.text?.toString()?.trim().orEmpty()
+                cls != "android.widget.EditText" && cls != "android.widget.SearchView" && txt.contains(member)
             }
             if (hit != null) {
                 HumanGesture.tapNodeOrBounds(service, hit)
-                delay(400)
+                pickedCount++
+                delay(500)
             }
+        }
+        if (pickedCount == 0) {
+            core.navigateBackToHome(rule)
+            return false to "未在搜索结果中匹配到任何目标成员: $members"
         }
 
         val doneBtn = findTextContains(service.rootInActiveWindow ?: return false to "窗口丢失", listOf("确定", "完成"))
@@ -745,8 +783,8 @@ class WeComExtendedExecutor(
             ?: return false to "设置页未找到“通用”"
         HumanGesture.tapNodeOrBounds(service, genBtn)
         delay(700)
-        val storageBtn = scrollAndFindText(listOf("存储空间", "清理缓存"), maxScrolls = 2)
-            ?: return false to "通用页未找到“存储空间”"
+        val storageBtn = scrollAndFindText(listOf("存储空间", "空间管理", "清理缓存", "聊天记录和文件", "存储"), maxScrolls = 4)
+            ?: return false to "通用页未找到“存储空间/空间管理”"
         HumanGesture.tapNodeOrBounds(service, storageBtn)
         delay(1200)
         val cleanBtn = scrollAndFindText(listOf("清理缓存", "清理", "前往清理"), maxScrolls = 2)

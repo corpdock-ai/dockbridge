@@ -45,6 +45,19 @@ type CommandRecord struct {
 	UpdatedAt  time.Time `json:"updated_at"`
 }
 
+// InboundSummary is a lightweight record exposed via GET /api/v1/messages (omitting huge Base64 blobs).
+type InboundSummary struct {
+	MessageID       string    `json:"message_id"`
+	RobotID         string    `json:"robot_id"`
+	RoomName        string    `json:"room_name"`
+	SenderName      string    `json:"sender_name,omitempty"`
+	AtMe            bool      `json:"at_me"`
+	Spoken          string    `json:"spoken"`
+	ContextMessages []string  `json:"context_messages,omitempty"`
+	ImageCount      int       `json:"image_count"`
+	ReceivedAt      time.Time `json:"received_at"`
+}
+
 type deviceConn struct {
 	robotID     string
 	remoteAddr  string
@@ -82,6 +95,7 @@ type Server struct {
 	devices  map[string]*deviceConn
 	rules    json.RawMessage
 	commands map[string]*CommandRecord
+	inbounds []InboundSummary
 }
 
 func NewServer(cfg Config) (*Server, error) {
@@ -94,6 +108,7 @@ func NewServer(cfg Config) (*Server, error) {
 		},
 		devices:  make(map[string]*deviceConn),
 		commands: make(map[string]*CommandRecord),
+		inbounds: make([]InboundSummary, 0, 64),
 	}
 	if err := s.ReloadRules(); err != nil && cfg.RulesPath != "" {
 		log.Printf("[dockbridge] warning: could not load rules from %s: %v", cfg.RulesPath, err)
@@ -148,6 +163,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/v1/rules/reload", s.withAuth(s.handleReloadRules))
 	mux.HandleFunc("GET /api/v1/commands", s.withAuth(s.handleListCommands))
 	mux.HandleFunc("GET /api/v1/commands/{reqId}", s.withAuth(s.handleGetCommand))
+	mux.HandleFunc("GET /api/v1/messages", s.withAuth(s.handleListMessages))
 	mux.HandleFunc("POST /wework/sendRawMessage", s.withAuth(s.handleSendRawMessage))
 	mux.HandleFunc("POST /wework/clearQueue", s.withAuth(s.handleClearQueue))
 	mux.HandleFunc("POST /api/v1/send", s.withAuth(s.handleSendRawMessage))
@@ -260,6 +276,16 @@ func (s *Server) handleListCommands(w http.ResponseWriter, _ *http.Request) {
 		list = list[:50]
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"code": 200, "commands": list})
+}
+
+func (s *Server) handleListMessages(w http.ResponseWriter, _ *http.Request) {
+	s.mu.RLock()
+	out := make([]InboundSummary, len(s.inbounds))
+	for i := range s.inbounds {
+		out[len(s.inbounds)-1-i] = s.inbounds[i]
+	}
+	s.mu.RUnlock()
+	writeJSON(w, http.StatusOK, map[string]any{"code": 200, "messages": out})
 }
 
 func (s *Server) handleClearQueue(w http.ResponseWriter, r *http.Request) {
@@ -470,6 +496,24 @@ func (s *Server) handleDeviceWS(w http.ResponseWriter, r *http.Request) {
 			if msg.RobotID == "" {
 				msg.RobotID = robotID
 			}
+			log.Printf("[dockbridge] inbound_message robot=%s room=%q atMe=%v imgs=%d spoken=%q",
+				msg.RobotID, msg.RoomName, msg.AtMe, len(msg.ImagesBase64), msg.Spoken)
+			s.mu.Lock()
+			s.inbounds = append(s.inbounds, InboundSummary{
+				MessageID:       msg.MessageID,
+				RobotID:         msg.RobotID,
+				RoomName:        msg.RoomName,
+				SenderName:      msg.SenderName,
+				AtMe:            msg.AtMe,
+				Spoken:          msg.Spoken,
+				ContextMessages: msg.ContextMessages,
+				ImageCount:      len(msg.ImagesBase64),
+				ReceivedAt:      time.Now().UTC(),
+			})
+			if len(s.inbounds) > 50 {
+				s.inbounds = s.inbounds[len(s.inbounds)-50:]
+			}
+			s.mu.Unlock()
 			go func(m protocol.InboundMessage) {
 				ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 				defer cancel()

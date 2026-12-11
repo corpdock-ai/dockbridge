@@ -2,6 +2,11 @@
 
 All notable changes to **DockBridge** are documented in this file.
 
+## [0.0.9] - 2026-12-11
+
+### Added
+- **Inbound Message Inspection (`GET /api/v1/messages`)**: Logs every received `inbound_message` on the Go gateway, retains the latest 50 summaries in memory, and displays them live in the embedded Web console.
+
 ## [0.0.8] - 2026-12-11
 
 ### Added

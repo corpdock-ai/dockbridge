@@ -2,6 +2,12 @@
 
 All notable changes to **DockBridge** are documented in this file.
 
+## [0.0.8] - 2026-12-11
+
+### Added
+- **Zero-Touch ADB Deploy Script (`scripts/deploy_android_adb.sh`)**: Automates APK install, debug SharedPreferences injection, USB reverse tunnel, AccessibilityService activation, and WeCom foreground launch in one command.
+- **First Real External Group Send Verified**: Confirmed end-to-end delivery to WeCom `5.0.16` external group on Android 11 (`vivo V2054A`) with `command_ack` `succeeded`.
+
 ## [0.0.7] - 2026-12-11
 
 ### Fixed & Improved

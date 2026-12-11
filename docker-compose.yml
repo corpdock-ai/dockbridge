@@ -11,9 +11,11 @@ services:
       DOCKBRIDGE_ADDR: ":8787"
       DOCKBRIDGE_AUTH_TOKEN: "${DOCKBRIDGE_AUTH_TOKEN:-change-me}"
       DOCKBRIDGE_RULES_PATH: "/app/rules/wecom-5.0.x.json"
+      DOCKBRIDGE_DB_PATH: "/app/data/dockbridge.db"
       DOCKBRIDGE_WEBHOOK_URL: "${DOCKBRIDGE_WEBHOOK_URL:-}"
       DOCKBRIDGE_OPENAI_BASE_URL: "${DOCKBRIDGE_OPENAI_BASE_URL:-}"
       DOCKBRIDGE_OPENAI_API_KEY: "${DOCKBRIDGE_OPENAI_API_KEY:-}"
       DOCKBRIDGE_OPENAI_MODEL: "${DOCKBRIDGE_OPENAI_MODEL:-gpt-4o-mini}"
     volumes:
       - ./rules:/app/rules:ro
+      - ./data:/app/data

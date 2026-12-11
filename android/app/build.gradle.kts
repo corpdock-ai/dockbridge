@@ -11,8 +11,8 @@ android {
         applicationId = "ai.corpdock.dockbridge"
         minSdk = 30
         targetSdk = 34
-        versionCode = 7
-        versionName = "0.0.7"
+        versionCode = 10
+        versionName = "0.0.10"
     }
 
     buildTypes {

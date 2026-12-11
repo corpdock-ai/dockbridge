@@ -2,6 +2,12 @@
 
 All notable changes to **DockBridge** are documented in this file.
 
+## [0.0.10] - 2026-12-11
+
+### Added & Fixed
+- **SQLite Persistence Layer (`gateway/internal/store/sqlite_store.go`)**: Pure-Go `modernc.org/sqlite` (zero CGO) persisting `inbound_messages` and `command_records` to `data/dockbridge.db` with WAL mode and `?room=` history filtering; abstracted behind a `Store` interface ready for optional PostgreSQL.
+- **Android Inbound Text Cleanup**: Filtered `EditText`/`SearchView` placeholder text (`发消息或按住...`) out of `WeComExecutor.collectTexts()` so `spoken` accurately captures the latest chat message.
+
 ## [0.0.9] - 2026-12-11
 
 ### Added

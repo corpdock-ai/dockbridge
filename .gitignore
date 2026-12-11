@@ -7,6 +7,7 @@ Thumbs.db
 
 # Go
 gateway/bin/
+gateway/data/
 gateway/*.test
 gateway/coverage.out
 

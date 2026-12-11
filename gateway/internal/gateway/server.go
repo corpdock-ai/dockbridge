@@ -21,6 +21,7 @@ import (
 
 	"github.com/corpdock-ai/dockbridge/gateway/internal/bridge"
 	"github.com/corpdock-ai/dockbridge/gateway/internal/protocol"
+	"github.com/corpdock-ai/dockbridge/gateway/internal/store"
 )
 
 //go:embed console.html
@@ -79,6 +80,7 @@ type Config struct {
 	Addr          string
 	AuthToken     string
 	RulesPath     string
+	DBPath        string
 	WebhookURL    string
 	OpenAIBaseURL string
 	OpenAIAPIKey  string
@@ -89,6 +91,7 @@ type Config struct {
 type Server struct {
 	cfg        Config
 	dispatcher *bridge.Dispatcher
+	db         store.Store
 	upgrader   websocket.Upgrader
 
 	mu       sync.RWMutex
@@ -99,8 +102,17 @@ type Server struct {
 }
 
 func NewServer(cfg Config) (*Server, error) {
+	var st store.Store
+	if strings.TrimSpace(cfg.DBPath) != "" {
+		opened, err := store.OpenSQLite(cfg.DBPath)
+		if err != nil {
+			return nil, fmt.Errorf("open sqlite store: %w", err)
+		}
+		st = opened
+	}
 	s := &Server{
 		cfg: cfg,
+		db:  st,
 		upgrader: websocket.Upgrader{
 			ReadBufferSize:  64 << 10,
 			WriteBufferSize: 64 << 10,
@@ -263,6 +275,12 @@ func (s *Server) handleReloadRules(w http.ResponseWriter, _ *http.Request) {
 }
 
 func (s *Server) handleListCommands(w http.ResponseWriter, _ *http.Request) {
+	if s.db != nil {
+		if list, err := s.db.ListCommands(50); err == nil {
+			writeJSON(w, http.StatusOK, map[string]any{"code": 200, "commands": list})
+			return
+		}
+	}
 	s.mu.RLock()
 	list := make([]CommandRecord, 0, len(s.commands))
 	for _, rec := range s.commands {
@@ -278,11 +296,20 @@ func (s *Server) handleListCommands(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"code": 200, "commands": list})
 }
 
-func (s *Server) handleListMessages(w http.ResponseWriter, _ *http.Request) {
+func (s *Server) handleListMessages(w http.ResponseWriter, r *http.Request) {
+	roomFilter := strings.TrimSpace(r.URL.Query().Get("room"))
+	if s.db != nil {
+		if list, err := s.db.ListInbounds(roomFilter, 50); err == nil {
+			writeJSON(w, http.StatusOK, map[string]any{"code": 200, "messages": list})
+			return
+		}
+	}
 	s.mu.RLock()
-	out := make([]InboundSummary, len(s.inbounds))
-	for i := range s.inbounds {
-		out[len(s.inbounds)-1-i] = s.inbounds[i]
+	out := make([]InboundSummary, 0, len(s.inbounds))
+	for i := len(s.inbounds) - 1; i >= 0; i-- {
+		if roomFilter == "" || strings.Contains(s.inbounds[i].RoomName, roomFilter) {
+			out = append(out, s.inbounds[i])
+		}
 	}
 	s.mu.RUnlock()
 	writeJSON(w, http.StatusOK, map[string]any{"code": 200, "messages": out})
@@ -314,6 +341,12 @@ func (s *Server) handleClearQueue(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleGetCommand(w http.ResponseWriter, r *http.Request) {
 	reqID := strings.TrimSpace(r.PathValue("reqId"))
+	if s.db != nil {
+		if rec, ok, err := s.db.GetCommand(reqID); err == nil && ok {
+			writeJSON(w, http.StatusOK, map[string]any{"code": 200, "command": rec})
+			return
+		}
+	}
 	s.mu.RLock()
 	rec, ok := s.commands[reqID]
 	var cp CommandRecord
@@ -406,6 +439,16 @@ func (s *Server) DispatchRawCommands(robotID string, items []protocol.RawCommand
 		UpdatedAt: now,
 	}
 	s.mu.Unlock()
+	if s.db != nil {
+		_ = s.db.SaveCommand(store.CommandRecord{
+			ReqID:     reqID,
+			RobotID:   robotID,
+			Status:    "queued",
+			Payload:   string(payload),
+			CreatedAt: now,
+			UpdatedAt: now,
+		})
+	}
 	return reqID, nil
 }
 
@@ -514,6 +557,19 @@ func (s *Server) handleDeviceWS(w http.ResponseWriter, r *http.Request) {
 				s.inbounds = s.inbounds[len(s.inbounds)-50:]
 			}
 			s.mu.Unlock()
+			if s.db != nil {
+				_ = s.db.SaveInbound(store.InboundRecord{
+					MessageID:       msg.MessageID,
+					RobotID:         msg.RobotID,
+					RoomName:        msg.RoomName,
+					SenderName:      msg.SenderName,
+					AtMe:            msg.AtMe,
+					Spoken:          msg.Spoken,
+					ContextMessages: msg.ContextMessages,
+					ImageCount:      len(msg.ImagesBase64),
+					ReceivedAt:      time.Now().UTC(),
+				})
+			}
 			go func(m protocol.InboundMessage) {
 				ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 				defer cancel()
@@ -536,6 +592,9 @@ func (s *Server) handleDeviceWS(w http.ResponseWriter, r *http.Request) {
 					rec.UpdatedAt = time.Now().UTC()
 				}
 				s.mu.Unlock()
+				if s.db != nil {
+					_ = s.db.UpdateCommandAck(ack.ReqID, ack.Success, ack.ErrorMsg, ack.LatencyMs)
+				}
 				log.Printf("[dockbridge] command_ack robot=%s req=%s ok=%v err=%s", robotID, ack.ReqID, ack.Success, ack.ErrorMsg)
 			}
 		}

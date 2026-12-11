@@ -316,8 +316,13 @@ class WeComExecutor(
     private fun collectTexts(root: AccessibilityNodeInfo): List<String> {
         val out = mutableListOf<String>()
         fun walk(node: AccessibilityNodeInfo) {
+            val cls = node.className?.toString() ?: ""
+            // Skip chat/search EditText placeholders like "发消息或按住..."
+            if (cls == "android.widget.EditText" || cls == "android.widget.SearchView") {
+                return
+            }
             val txt = node.text?.toString()?.trim()
-            if (!txt.isNullOrEmpty()) {
+            if (!txt.isNullOrEmpty() && !txt.startsWith("发消息或按住")) {
                 out.add(txt)
             }
             for (i in 0 until node.childCount) {

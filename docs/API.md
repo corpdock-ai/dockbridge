@@ -1,64 +1,69 @@
-# DockBridge API 参考文档
+# DockBridge HTTP & WorkTool-Compatible API Reference (`v0.0.14`)
 
-所有业务接口均由 Go 自托管网关提供（默认监听 `:8787`）。若设置了环境变量 `DOCKBRIDGE_AUTH_TOKEN`，调用 REST API 时需携带：
+Base URL: `http://<gateway-host>:8787`  
+Authentication: `Authorization: Bearer <DOCKBRIDGE_AUTH_TOKEN>` (or `?token=<token>`).
 
-```http
-Authorization: Bearer <DOCKBRIDGE_AUTH_TOKEN>
-```
+---
 
-（或通过 Query 参数 `?token=<DOCKBRIDGE_AUTH_TOKEN>` 传入）。
+## 1. WorkTool Recommended REST Endpoints
 
-## 1. 控制台与健康检查
+| Method & Path | Purpose |
+| :--- | :--- |
+| `POST /wework/sendRawMessage?robotId=...` | Queue 1–100 commands (`socketType: 2`, `list[]`, supports `up` & `priority 0–10000`; rejects deprecated `205`/`211` with HTTP 400) |
+| `POST /wework/clearQueue?robotId=...` | Clear pending outbound queue on device |
+| `GET /wework/listRawMessage?robotId=...` | List persisted outbound command history |
+| `GET /robot/rawMsg/list?robotId=...&page=1&size=20&type=...` | Paginated command execution history with `resultData` |
+| `GET /robot/qaLog/list?robotId=...&page=1&size=20` | Paginated inbound Q&A / `@` chat logs |
+| `GET /robot/robotInfo/get?robotId=...` | Query robot configuration |
+| `GET /robot/robotInfo/online?robotId=...` | Check live online status (`true`/`false`) |
+| `GET /robot/robotInfo/onlineInfos?robotId=...` | Query persisted online/offline audit trail |
+| `POST /robot/robotInfo/update?robotId=...` | Update `openCallback`, `replyAll`, `callbackUrl`, `encryptType`, `secretKey` |
+| `POST /robot/robotInfo/callBack/bind?robotId=...` | Bind async webhook callback (`type`: `0` QR, `1` result, `5` online, `6` offline, `7` event) |
+| `GET /robot/robotInfo/callBack/get?robotId=...` | List bound callbacks |
+| `POST /robot/robotInfo/callBack/deleteByType?robotId=...&type=...` | Remove callback by type |
+| `POST /thirdQa2` / `POST /thirdQa3` | Built-in WorkTool-compatible QA echo / silent test callbacks |
 
-- `GET /`：打开内置单页 Web 控制台（查看在线设备、指令回执、热重载规则、快速发测试消息）。
-- `GET /healthz`：无需鉴权，返回网关健康状态及当前在线设备数。
+### DockBridge Native Management Endpoints
+- `GET /` — Embedded live Web Console
+- `GET /healthz` — Health check
+- `GET /api/v1/devices` — Connected Android devices
+- `GET /api/v1/commands/{reqId}` — Query single command lifecycle & `resultData`
+- `GET /api/v1/messages?room=...` — Query persisted inbound `@` messages
+- `POST /api/v1/rules/reload` — Hot-reload `rules/wecom-*.json` and push to all online devices
 
-## 2. 兼容 WorkTool 主动发消息
+---
 
-- `POST /wework/sendRawMessage?robotId=<robotId>`（别名：`POST /api/v1/send`）
+## 2. Supported Active WorkTool Command Types (`28` Total)
 
-```json
-{
-  "socketType": 2,
-  "list": [
-    {
-      "type": 203,
-      "titleList": ["华理内部工作群"],
-      "receivedContent": "你好，这是通过 DockBridge 发送的回复。",
-      "atList": ["方超软件2号"],
-      "up": true
-    }
-  ]
-}
-```
+> Deprecated/not-recommended WorkTool types (`205` 转发消息, `211` 腾讯文档/收集表, `friend.markExtra`, legacy `/robot/wework/group/list`, `/robot/wework/message`, `/callBack/add|del`) are intentionally omitted/rejected.
 
-| `type` 值 | 能力说明 | 当前状态 |
-| :--- | :--- | :--- |
-| `203` | 发送文本消息（支持 `atList` 群内 `@` 成员、`up: true` 优先插队） | **v0.0.1+ 已支持** |
-| `500` | 查询设备在线状态、当前规则版本与已注册指令列表 | **v0.0.2+ 已支持** |
-| `204` | 发送图片/文件（剪贴板或相册） | 规划中（V2 插件） |
-
-## 3. 远程清空队列与回执追踪
-
-- `POST /wework/clearQueue?robotId=<robotId>`：清空指定安卓机上积压的待执行队列。
-- `GET /api/v1/commands`：查询最近 50 条指令执行记录（按更新时间倒序）。
-- `GET /api/v1/commands/{reqId}`：查询单条指令状态（`queued` / `succeeded` / `failed`）与手机端执行耗时。
-
-## 4. 设备与外置规则热更新
-
-- `GET /api/v1/devices`：列出所有在线安卓手机及其最近心跳时间。
-- `GET /api/v1/rules`：查看网关当前加载的外置控件规则 JSON。
-- `POST /api/v1/rules/reload`：重新读取磁盘上的 `rules/*.json` 并通过 WebSocket 实时广播给所有在线手机（免重启网关、免重装 APK）。
-
-## 5. 手机端 WebSocket 协议（`/ws/device`）
-
-连接地址：`ws://<gateway-host>:8787/ws/device?robotId=<id>&token=<token>`
-
-| 方向 | `cmd` | 用途 |
-| :--- | :--- | :--- |
-| 网关 → 手机 | `sync_rules` | 连接成功或触发 `/api/v1/rules/reload` 时热下发 JSON 规则 |
-| 网关 → 手机 | `exec_command` | 下发指令列表，手机进入单线程协程队列执行 |
-| 网关 → 手机 | `clear_queue` | 远程清空手机待执行队列 |
-| 手机 → 网关 | `inbound_message` | 上报捕获的群聊/单聊文字及按需截取的 `images_base64` |
-| 手机 → 网关 | `command_ack` | 上报某条 `req_id` 的执行成败与耗时 |
-| 双向 | `ping` / `pong` | 30 秒心跳保活 |
+| Type | Command | Key Payload Fields |
+| :---: | :--- | :--- |
+| `203` | 发送文本/@消息 | `titleList`, `receivedContent`, `atList` |
+| `206` | 创建外部群 | `selectList`, `groupName`, `groupAnnouncement` |
+| `207` | 修改群信息 | `groupName`, `newGroupName`, `groupRemark`, `newGroupAnnouncement`, `selectList`, `removeList` |
+| `208` | 推送微盘图片 | `titleList`, `objectName` |
+| `209` | 推送微盘文件 | `titleList`, `objectName` |
+| `213` | 添加/修改好友 | `friend: { phone, name, markName, tagList, leavingMsg }` |
+| `218` | 推送图片/音视频/文件 | `titleList`, `fileUrl` or `imageBase64`, `fileType`, `objectName`, `extraText` |
+| `219` | 解散群 | `groupName` |
+| `220` | 从外部群添加好友 | `groupName`, `friend.name` / `objectName` |
+| `221` | 添加待办 | `receivedContent` |
+| `223` | 切换企业 | `objectName` |
+| `225` | 修改群成员备注 | `groupName`, `friend: { name, markName }` |
+| `226` | 消息撤回 | `titleList`, `originalContent` |
+| `234` | 删除联系人 | `friend.name` / `objectName` |
+| `235` | 点击聊天推荐条 | `titleList`, `objectName` |
+| `236` | 删除单向微信客户 | `friend.name` / `objectName` |
+| `237` | 清理企微存储空间 | *(none)* |
+| `238` | 批量连续文本发送 | `titleList`, `receivedContent` (JSON string array) |
+| `239` | 生成客户群永久群活码 | `groupName` (returns Base64 PNG in `resultData`) |
+| `243` | 通过二维码URL加入群聊 | `fileUrl` or `imageBase64` |
+| `245` | 修改我在外部群中的昵称 | `groupName`, `friend.name` / `objectName` |
+| `304` | 清空客户端指令 | *(none)* |
+| `305` | 清除指定客户端指令 | `originalContent` (target `messageId`) |
+| `500` | 查询设备状态 | *(none)* |
+| `511` | 查询会议信息 | *(none)* |
+| `512` | 查询群成员信息 | `groupName` |
+| `513` | 查询设备资源信息 | *(none)* |
+| `515` | 获取群名和群备注 | `groupName` |

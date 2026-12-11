@@ -2,6 +2,12 @@
 
 All notable changes to **DockBridge** are documented in this file.
 
+## [0.0.14] - 2026-12-11
+
+### Fixed
+- **WeCom 5.0.16 Bottom `+` Panel Calibration (`type=218`/`208`/`209`)**: Added row-aligned `tapChatPlusButton()` relative to the chat `EditText` (`iv1`) so media/WeDrive commands reliably open the bottom `+` panel instead of matching the top-right `⋮` menu.
+- **Cleaner Group Member Extraction (`type=512`)**: Filtered out system captions (`该群由微信用户创建`, `＠微信`) and the group title itself from returned member lists.
+
 ## [0.0.13] - 2026-12-11
 
 ### Added

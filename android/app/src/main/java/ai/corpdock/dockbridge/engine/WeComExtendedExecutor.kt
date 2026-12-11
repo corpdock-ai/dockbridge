@@ -65,11 +65,10 @@ class WeComExtendedExecutor(
             }
             delay(rule.polling.postClickDelayMs)
             val chatRoot = service.rootInActiveWindow ?: return false to "无法获取聊天窗口"
-            val plusBtn = core.findFirstByContentDesc(chatRoot, listOf("更多功能", "展开功能", "更多", "添加"))
-                ?: core.findFirstByTexts(chatRoot, listOf("+", "＋"))
-                ?: return false to "未找到聊天底部 '+' 更多功能按钮"
-            HumanGesture.tapNodeOrBounds(service, plusBtn)
-            delay(700)
+            if (!tapChatPlusButton(chatRoot, rule)) {
+                return false to "未找到聊天底部 '+' 更多功能按钮"
+            }
+            delay(800)
 
             val panelRoot = service.rootInActiveWindow ?: return false to "未打开底部功能面板"
             val entryTexts = if (saved.isAlbumMedia) listOf("图片", "相册", "照片") else listOf("文件")
@@ -128,10 +127,10 @@ class WeComExtendedExecutor(
             if (!core.openRoomDirectOrSearch(target, rule)) return false to "未能打开目标会话: $target"
             delay(rule.polling.postClickDelayMs)
             val root = service.rootInActiveWindow ?: return false to "无法获取聊天窗口"
-            val plusBtn = core.findFirstByContentDesc(root, listOf("更多功能", "展开功能", "更多"))
-                ?: return false to "未找到 '+' 按钮"
-            HumanGesture.tapNodeOrBounds(service, plusBtn)
-            delay(700)
+            if (!tapChatPlusButton(root, rule)) {
+                return false to "未找到聊天底部 '+' 按钮"
+            }
+            delay(800)
             val panel = service.rootInActiveWindow ?: return false to "未打开功能面板"
             val driveEntry = core.findFirstByTexts(panel, listOf("微盘"))
                 ?: return false to "未找到微盘入口"
@@ -215,8 +214,10 @@ class WeComExtendedExecutor(
         val members = rawTexts
             .filter { t ->
                 t.length in 1..28 &&
+                    t != target &&
                     !systemLabels.any { lbl -> t == lbl || t.startsWith("群成员") || t.startsWith("查看") } &&
-                    !t.startsWith("由微信") && !t.startsWith("此群")
+                    !t.startsWith("由微信") && !t.startsWith("该群由微信") && !t.startsWith("此群") &&
+                    t != "＠微信" && t != "@微信"
             }
             .distinct()
             .take(50)
@@ -463,8 +464,8 @@ class WeComExtendedExecutor(
         core.ensureWeComForeground(rule)
         if (!openGroupSettings(target, rule)) return false to "未能进入群设置页: $target"
 
-        val qrEntry = scrollAndFindText(listOf("群二维码", "二维码"), maxScrolls = 2)
-            ?: return false to "未在群设置中找到“群二维码”入口"
+        val qrEntry = scrollAndFindText(listOf("群二维码", "群二维码名片", "二维码"), maxScrolls = 2)
+            ?: return false to "未在群设置中找到“群二维码”入口（微信用户创建的外部群可能不支持企微端生成群活码）"
         HumanGesture.tapNodeOrBounds(service, qrEntry)
         delay(1200)
 
@@ -748,6 +749,39 @@ class WeComExtendedExecutor(
         }
         core.navigateBackToHome(rule)
         return true to """{"cleaned":true}"""
+    }
+
+    private suspend fun tapChatPlusButton(chatRoot: AccessibilityNodeInfo, rule: RuleConfig): Boolean {
+        val inputNode = core.findFirstByClass(chatRoot, rule.selectors.chatInputClass) ?: return false
+        val inputRect = android.graphics.Rect()
+        inputNode.getBoundsInScreen(inputRect)
+        if (inputRect.height() <= 0) return false
+
+        val dm = service.resources.displayMetrics
+        val minY = inputRect.centerY() - 120
+        val maxY = inputRect.centerY() + 120
+
+        // Locate the rightmost node on the exact same row as the chat EditText (never the top-right More icon).
+        var bestNode: AccessibilityNodeInfo? = null
+        var bestRight = inputRect.right
+        fun walk(node: AccessibilityNodeInfo) {
+            val r = android.graphics.Rect()
+            node.getBoundsInScreen(r)
+            if (r.width() in 40..220 && r.height() in 40..220 &&
+                r.centerY() in minY..maxY && r.left >= inputRect.right - 20 && r.right > bestRight
+            ) {
+                bestRight = r.right
+                bestNode = node
+            }
+            for (i in 0 until node.childCount) {
+                node.getChild(i)?.let { walk(it) }
+            }
+        }
+        walk(chatRoot)
+        if (bestNode != null) {
+            return HumanGesture.tapNodeOrBounds(service, bestNode!!)
+        }
+        return HumanGesture.tapPoint(service, dm.widthPixels - 70f, inputRect.exactCenterY())
     }
 
     private suspend fun openGroupSettings(target: String, rule: RuleConfig): Boolean {

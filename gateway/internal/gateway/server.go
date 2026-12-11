@@ -3,6 +3,7 @@ package gateway
 import (
 	"context"
 	"crypto/rand"
+	_ "embed"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -11,6 +12,7 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -20,6 +22,9 @@ import (
 	"github.com/corpdock-ai/dockbridge/gateway/internal/bridge"
 	"github.com/corpdock-ai/dockbridge/gateway/internal/protocol"
 )
+
+//go:embed console.html
+var consoleHTML []byte
 
 // DeviceInfo exposes online status for a connected Android device.
 type DeviceInfo struct {
@@ -135,15 +140,24 @@ func (s *Server) ReloadRules() error {
 // Handler builds the HTTP router for the gateway.
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
+	mux.HandleFunc("GET /{$}", s.handleConsole)
 	mux.HandleFunc("GET /healthz", s.handleHealth)
 	mux.HandleFunc("GET /ws/device", s.handleDeviceWS)
 	mux.HandleFunc("GET /api/v1/devices", s.withAuth(s.handleListDevices))
 	mux.HandleFunc("GET /api/v1/rules", s.withAuth(s.handleGetRules))
 	mux.HandleFunc("POST /api/v1/rules/reload", s.withAuth(s.handleReloadRules))
+	mux.HandleFunc("GET /api/v1/commands", s.withAuth(s.handleListCommands))
 	mux.HandleFunc("GET /api/v1/commands/{reqId}", s.withAuth(s.handleGetCommand))
 	mux.HandleFunc("POST /wework/sendRawMessage", s.withAuth(s.handleSendRawMessage))
+	mux.HandleFunc("POST /wework/clearQueue", s.withAuth(s.handleClearQueue))
 	mux.HandleFunc("POST /api/v1/send", s.withAuth(s.handleSendRawMessage))
 	return mux
+}
+
+func (s *Server) handleConsole(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(consoleHTML)
 }
 
 func (s *Server) withAuth(next http.HandlerFunc) http.HandlerFunc {
@@ -230,6 +244,46 @@ func (s *Server) handleReloadRules(w http.ResponseWriter, _ *http.Request) {
 		"message":        "rules reloaded and broadcast",
 		"pushed_devices": pushed,
 	})
+}
+
+func (s *Server) handleListCommands(w http.ResponseWriter, _ *http.Request) {
+	s.mu.RLock()
+	list := make([]CommandRecord, 0, len(s.commands))
+	for _, rec := range s.commands {
+		list = append(list, *rec)
+	}
+	s.mu.RUnlock()
+	sort.Slice(list, func(i, j int) bool {
+		return list[i].UpdatedAt.After(list[j].UpdatedAt)
+	})
+	if len(list) > 50 {
+		list = list[:50]
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"code": 200, "commands": list})
+}
+
+func (s *Server) handleClearQueue(w http.ResponseWriter, r *http.Request) {
+	robotID := strings.TrimSpace(r.URL.Query().Get("robotId"))
+	if robotID == "" {
+		robotID = strings.TrimSpace(r.URL.Query().Get("robot_id"))
+	}
+	if robotID == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"code": 400, "message": "missing robotId"})
+		return
+	}
+	s.mu.RLock()
+	dev, ok := s.devices[robotID]
+	s.mu.RUnlock()
+	if !ok {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"code": 503, "message": fmt.Sprintf("device %q is offline", robotID)})
+		return
+	}
+	reqID := newReqID()
+	if err := dev.sendJSON(protocol.Envelope{Cmd: "clear_queue", ReqID: reqID, RobotID: robotID}); err != nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"code": 503, "message": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"code": 200, "message": "clear_queue dispatched", "req_id": reqID})
 }
 
 func (s *Server) handleGetCommand(w http.ResponseWriter, r *http.Request) {

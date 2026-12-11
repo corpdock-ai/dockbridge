@@ -56,6 +56,9 @@ class WeComAccessibilityService : AccessibilityService() {
             },
             onCommandsReceived = { reqId, items ->
                 queueEngine.enqueue(reqId, items)
+            },
+            onClearQueueRequested = {
+                queueEngine.clear()
             }
         )
 

@@ -30,6 +30,7 @@ type Dispatcher struct {
 
 	Client  *http.Client
 	ReplyFn ReplyFunc
+	Context *RoomContextCache
 
 	mu         sync.Mutex
 	dedupCache map[string]time.Time
@@ -48,6 +49,7 @@ func NewDispatcher(webhookURL, openaiBaseURL, openaiKey, openaiModel string, rep
 		OnlyReplyAtMe: true,
 		Client:        &http.Client{Timeout: 60 * time.Second},
 		ReplyFn:       replyFn,
+		Context:       NewRoomContextCache(5*time.Minute, 12, 3),
 		dedupCache:    make(map[string]time.Time),
 	}
 }
@@ -79,6 +81,30 @@ func (d *Dispatcher) IsDuplicate(msgID string) bool {
 func (d *Dispatcher) HandleInbound(ctx context.Context, msg protocol.InboundMessage) error {
 	if d.IsDuplicate(msg.MessageID) {
 		return nil
+	}
+
+	// Merge rolling 5-minute group context (e.g. images uploaded right before an @me question)
+	if d.Context != nil && strings.TrimSpace(msg.RoomName) != "" {
+		priorTexts, priorImgs := d.Context.Snapshot(msg.RobotID, msg.RoomName)
+		if len(msg.ContextMessages) == 0 && len(priorTexts) > 0 {
+			msg.ContextMessages = priorTexts
+		}
+		if len(priorImgs) > 0 {
+			seen := make(map[string]struct{}, len(msg.ImagesBase64)+len(priorImgs))
+			merged := make([]string, 0, len(priorImgs)+len(msg.ImagesBase64))
+			for _, img := range append(priorImgs, msg.ImagesBase64...) {
+				s := strings.TrimSpace(img)
+				if s == "" {
+					continue
+				}
+				if _, ok := seen[s]; !ok {
+					seen[s] = struct{}{}
+					merged = append(merged, s)
+				}
+			}
+			msg.ImagesBase64 = merged
+		}
+		d.Context.Record(msg.RobotID, msg.RoomName, msg.SenderName, msg.Spoken, msg.ImagesBase64)
 	}
 
 	var firstErr error

@@ -2,6 +2,13 @@
 
 All notable changes to **DockBridge** are documented in this file.
 
+## [0.0.3] - 2026-12-11
+
+### Added
+- **5-Minute Rolling Multimodal Group Context (`gateway/internal/bridge/context_cache.go`)**: Automatically caches standalone images and text per `(robot_id, room_name)` and merges prior images into the subsequent `@me` multimodal LLM call.
+- **Built-in Zero-Dependency Web Console (`GET /`)**: Embedded single-page HTML console (`embed.FS`) for viewing online Android devices, command receipts, live rule reload, and quick test messaging.
+- **Remote Queue Clear & Command History**: Added `POST /wework/clearQueue` (wired end-to-end to Android `GatewayClient` -> `TaskQueueEngine.clear()`) and `GET /api/v1/commands`.
+
 ## [0.0.2] - 2026-12-11
 
 ### Added

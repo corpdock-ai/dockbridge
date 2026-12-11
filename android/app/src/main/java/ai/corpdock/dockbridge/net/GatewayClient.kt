@@ -25,7 +25,8 @@ import java.util.concurrent.TimeUnit
 
 class GatewayClient(
     private val onRulesSynced: (RuleConfig, String) -> Unit,
-    private val onCommandsReceived: (reqId: String, items: List<RawCommandItem>) -> Unit
+    private val onCommandsReceived: (reqId: String, items: List<RawCommandItem>) -> Unit,
+    private val onClearQueueRequested: () -> Unit = {}
 ) {
     private val gson = Gson()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -108,6 +109,10 @@ class GatewayClient(
                 if (items.isNotEmpty()) {
                     onCommandsReceived(env.reqId, items)
                 }
+            }
+            "clear_queue" -> {
+                LogBus.append("收到网关远程清空队列指令 (req=${env.reqId})")
+                onClearQueueRequested()
             }
         }
     }

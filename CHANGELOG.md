@@ -2,6 +2,13 @@
 
 All notable changes to **DockBridge** are documented in this file.
 
+## [0.0.4] - 2026-12-11
+
+### Added
+- **Android JVM Unit Tests (`android/app/src/test/`)**: Added unit tests for `MessageTracker` anti-loop fingerprinting, `CommandRegistry` dispatch, and `Envelope`/`RuleConfig` JSON contract parity with the Go gateway.
+- **GitHub Actions CI (`.github/workflows/ci.yml`)**: Automated Go 1.26 `-race` tests/build and Android Kotlin unit tests + Debug APK build on push/PR.
+- **Full API Reference (`docs/API.md`)**: Documented REST endpoints, WorkTool compatibility matrix, and WebSocket envelope protocol.
+
 ## [0.0.3] - 2026-12-11
 
 ### Added

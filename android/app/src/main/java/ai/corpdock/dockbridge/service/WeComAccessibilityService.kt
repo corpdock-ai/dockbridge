@@ -95,10 +95,26 @@ class WeComAccessibilityService : AccessibilityService() {
     private fun startHomeScanner() {
         scanJob?.cancel()
         scanJob = serviceScope.launch {
+            var awayTicks = 0
             while (true) {
                 delay(ruleConfig.polling.scanIntervalMs.coerceAtLeast(1000))
-                if (queueEngine.isBusy) continue
+                if (queueEngine.isBusy) {
+                    awayTicks = 0
+                    continue
+                }
                 try {
+                    val pkg = rootInActiveWindow?.packageName?.toString()
+                    if (pkg != null && pkg != ruleConfig.targetPackage && pkg != applicationContext.packageName) {
+                        awayTicks++
+                        // Auto-recover WeCom to foreground if it accidentally backed out to launcher for ~6s
+                        if (awayTicks >= 3) {
+                            awayTicks = 0
+                            LogBus.append("检测到掉出企微 ($pkg)，自动拉回企微消息首页")
+                            executor.navigateBackToHome(ruleConfig)
+                        }
+                        continue
+                    }
+                    awayTicks = 0
                     if (executor.runGuards()) continue
                     val inbound = executor.scanHomeForAtMeAndRead()
                     if (inbound != null) {

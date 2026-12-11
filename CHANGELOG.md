@@ -2,6 +2,12 @@
 
 All notable changes to **DockBridge** are documented in this file.
 
+## [0.0.18] - 2026-12-11
+
+### Added
+- **Real WeCom `@` Mention Picker (`type=203`)**: Pastes `@` to trigger WeCom's native `选择提醒的人` picker, taps each target member in `atList`, and appends the body via `ACTION_PASTE` so WeCom preserves the real `@` mention span and sends true `[有人@我]` alerts.
+- **Self-Healing Home Recovery & Watchdog**: Wrapped `executeCommand()` in `try/finally` with package-aware `navigateBackToHome()` (never backs out into the Android launcher; taps bottom `消息` tab when on other tabs; dismisses blocking popups) plus an idle foreground watchdog in `WeComAccessibilityService` that brings WeCom back within ~6s if it ever drops to the phone home screen.
+
 ## [0.0.17] - 2026-12-11
 
 ### Fixed

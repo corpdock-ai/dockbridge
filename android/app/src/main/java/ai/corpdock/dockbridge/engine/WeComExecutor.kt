@@ -111,12 +111,18 @@ class WeComExecutor(
     }
 
     suspend fun executeCommand(item: RawCommandItem): Pair<Boolean, String> {
-        val (ok, err) = registry.dispatch(item)
-        if (!ok) {
-            // Auto-recover to home tab so a single failed command never blocks subsequent ones
-            navigateBackToHome(ruleProvider())
+        val rule = ruleProvider()
+        return try {
+            registry.dispatch(item)
+        } catch (e: Exception) {
+            LogBus.append("指令 type=${item.type} 异常: ${e.message}")
+            false to "执行异常: ${e.message}"
+        } finally {
+            // Always recover cleanly to WeCom '消息' home screen regardless of success, failure, or exception
+            if (item.type !in setOf(304, 305, 500, 513)) {
+                navigateBackToHome(rule)
+            }
         }
-        return ok to err
     }
 
     internal suspend fun sendTextCommand(item: RawCommandItem): Pair<Boolean, String> {
@@ -141,31 +147,110 @@ class WeComExecutor(
             val inputNode = findFirstByClass(chatRoot, rule.selectors.chatInputClass)
                 ?: return false to "未找到聊天输入框 (${rule.selectors.chatInputClass})"
 
-            val finalText = buildString {
-                if (item.atList.isNotEmpty()) {
-                    item.atList.forEach { name ->
-                        append("@").append(name).append(" ")
-                    }
-                }
-                append(item.receivedContent)
+            var usedRealAtPicker = false
+            if (item.atList.isNotEmpty()) {
+                usedRealAtPicker = insertRealAtMentions(inputNode, item.atList, rule)
             }
 
-            if (!inputTextWithFallback(inputNode, finalText)) {
-                return false to "向输入框写入文本失败（SET_TEXT 与剪贴板粘贴均失败）"
+            if (usedRealAtPicker) {
+                val curRoot = service.rootInActiveWindow ?: chatRoot
+                val curInput = findFirstByClass(curRoot, rule.selectors.chatInputClass) ?: inputNode
+                // Use PASTE so WeCom's structured @mention Spannable is preserved instead of wiped by SET_TEXT
+                if (!pasteTextAppend(curInput, item.receivedContent)) {
+                    return false to "在真实 @ 后粘贴正文失败"
+                }
+            } else {
+                val finalText = buildString {
+                    if (item.atList.isNotEmpty()) {
+                        item.atList.forEach { name ->
+                            append("@").append(name).append(" ")
+                        }
+                    }
+                    append(item.receivedContent)
+                }
+                if (!inputTextWithFallback(inputNode, finalText)) {
+                    return false to "向输入框写入文本失败（SET_TEXT 与剪贴板粘贴均失败）"
+                }
             }
-            delay(320)
+            delay(350)
 
             val refreshedRoot = service.rootInActiveWindow ?: chatRoot
             val sendBtn = findFirstByTexts(refreshedRoot, rule.selectors.sendButtonTexts)
                 ?: return false to "未找到发送按钮 (${rule.selectors.sendButtonTexts})"
             HumanGesture.tapNodeOrBounds(service, sendBtn)
-            delay(400)
+            delay(450)
 
-            tracker.recordSelfSent(targetTitle, finalText)
-            LogBus.append("已发送消息至 [$targetTitle] (${finalText.length} 字)")
+            tracker.recordSelfSent(targetTitle, item.receivedContent)
+            LogBus.append("已发送消息至 [$targetTitle] (realAt=$usedRealAtPicker, ${item.receivedContent.length} 字)")
             navigateBackToHome(rule)
         }
-        return true to ""
+        return true to if (item.atList.isNotEmpty()) "sent_with_at=${item.atList}" else "sent"
+    }
+
+    /**
+     * Triggers WeCom's native '@' member picker ('选择提醒的人') so recipients receive a real [有人@我] alert.
+     */
+    private suspend fun insertRealAtMentions(
+        inputNode: AccessibilityNodeInfo,
+        atList: List<String>,
+        rule: RuleConfig
+    ): Boolean {
+        var anyPicked = false
+        for (rawName in atList) {
+            val targetName = if (rawName.equals("all", ignoreCase = true)) "所有人" else rawName.trim()
+            if (targetName.isEmpty()) continue
+            val curRoot = service.rootInActiveWindow ?: break
+            val curInput = findFirstByClass(curRoot, rule.selectors.chatInputClass) ?: inputNode
+            HumanGesture.tapNodeOrBounds(service, curInput)
+            delay(250)
+            if (!pasteTextAppend(curInput, "@")) break
+            delay(750)
+
+            val pickerRoot = service.rootInActiveWindow ?: break
+            val isPickerOpen = !pickerRoot.findAccessibilityNodeInfosByText("选择提醒的人").isNullOrEmpty() ||
+                !pickerRoot.findAccessibilityNodeInfosByText("提醒的人").isNullOrEmpty() ||
+                findFirstByClass(pickerRoot, rule.selectors.chatInputClass) == null
+            if (!isPickerOpen) {
+                // Not a group or '@' picker didn't trigger; clear '@' and fall back to plain text
+                inputTextWithFallback(curInput, "")
+                return false
+            }
+
+            var memberNode = pickerRoot.findAccessibilityNodeInfosByText(targetName)?.firstOrNull { node ->
+                val cls = node.className?.toString() ?: ""
+                cls != "android.widget.EditText" && cls != "android.widget.SearchView"
+            }
+            if (memberNode == null) {
+                val searchEdit = findFirstByIds(pickerRoot, rule.selectors.searchInputIds)
+                    ?: findFirstByClass(pickerRoot, "android.widget.EditText")
+                    ?: findFirstByClass(pickerRoot, "android.widget.SearchView")
+                if (searchEdit != null) {
+                    inputTextWithFallback(searchEdit, targetName)
+                    delay(600)
+                    val sRoot = service.rootInActiveWindow ?: pickerRoot
+                    memberNode = sRoot.findAccessibilityNodeInfosByText(targetName)?.firstOrNull { node ->
+                        val cls = node.className?.toString() ?: ""
+                        cls != "android.widget.EditText" && cls != "android.widget.SearchView"
+                    }
+                }
+            }
+            if (memberNode != null) {
+                HumanGesture.tapNodeOrBounds(service, memberNode)
+                anyPicked = true
+                delay(500)
+            } else {
+                service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
+                delay(400)
+            }
+        }
+        return anyPicked
+    }
+
+    private fun pasteTextAppend(inputNode: AccessibilityNodeInfo, text: String): Boolean {
+        inputNode.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+        val cm = service.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return false
+        cm.setPrimaryClip(ClipData.newPlainText("dockbridge", text))
+        return inputNode.performAction(AccessibilityNodeInfo.ACTION_PASTE)
     }
 
     /**
@@ -323,19 +408,59 @@ class WeComExecutor(
         return null
     }
 
+    /**
+     * Self-healing home recovery: guarantees WeCom returns cleanly to its '消息' home tab
+     * without accidentally backing out to the Android phone launcher.
+     */
     internal suspend fun navigateBackToHome(rule: RuleConfig) {
-        repeat(3) {
-            val root = service.rootInActiveWindow ?: return
-            val hasHomeTab = root.findAccessibilityNodeInfosByText(rule.selectors.homeTabMessageText)
-                ?.any { it.text?.toString()?.trim() == rule.selectors.homeTabMessageText } == true
-            if (hasHomeTab) return
+        repeat(6) {
+            val root = service.rootInActiveWindow
+            if (root == null || root.packageName?.toString() != rule.targetPackage) {
+                ensureWeComForeground(rule)
+                delay(600)
+                return@repeat
+            }
+            if (PopupGuard.handleBlockingScreens(service, rule)) {
+                delay(400)
+                return@repeat
+            }
+            val msgTabs = root.findAccessibilityNodeInfosByText(rule.selectors.homeTabMessageText)
+                ?.filter { it.text?.toString()?.trim() == rule.selectors.homeTabMessageText }
+                .orEmpty()
+            val hasContactsTab = !root.findAccessibilityNodeInfosByText("通讯录").isNullOrEmpty()
+            val hasWorkbenchTab = !root.findAccessibilityNodeInfosByText("工作台").isNullOrEmpty()
+            val onMainTabs = msgTabs.isNotEmpty() && (hasContactsTab || hasWorkbenchTab)
+
+            if (onMainTabs) {
+                val topTitle = readRoomTitle(root, rule)
+                if (topTitle == rule.selectors.homeTabMessageText || topTitle == null) {
+                    return
+                }
+                // On another bottom tab (e.g. 通讯录/工作台) -> tap bottom '消息' tab instead of pressing BACK
+                val bottomMsgTab = msgTabs.maxByOrNull { n ->
+                    val r = android.graphics.Rect()
+                    n.getBoundsInScreen(r)
+                    r.top
+                }
+                if (bottomMsgTab != null) {
+                    HumanGesture.tapNodeOrBounds(service, bottomMsgTab)
+                    delay(450)
+                    return
+                }
+            }
+
             val backBtn = findFirstByContentDesc(root, rule.selectors.backButtonDescs)
+                ?: findFirstByContentDesc(root, listOf("关闭", "取消"))
             if (backBtn != null) {
                 HumanGesture.tapNodeOrBounds(service, backBtn)
             } else {
                 service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
             }
-            delay(350)
+            delay(400)
+        }
+        // Final safety net: if anything left WeCom, bring it right back to foreground
+        if (service.rootInActiveWindow?.packageName?.toString() != rule.targetPackage) {
+            ensureWeComForeground(rule)
         }
     }
 

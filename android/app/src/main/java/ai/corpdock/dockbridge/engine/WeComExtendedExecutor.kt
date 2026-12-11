@@ -209,12 +209,13 @@ class WeComExtendedExecutor(
             "聊天信息", "群聊信息", "群聊名称", "群二维码", "群公告", "群管理", "群备注",
             "查找聊天记录", "消息免打扰", "置顶聊天", "保存到通讯录", "我在本群的昵称",
             "清空聊天记录", "退出群聊", "解散群聊", "未命名", "外部群", "添加", "移除", "更多",
-            "查看更多群成员", "全部群成员"
+            "查看更多群成员", "全部群成员", "备注", "文件", "图片/视频", "链接", "小程序", "语音", "聊天记录"
         )
         val members = rawTexts
             .filter { t ->
                 t.length in 1..28 &&
                     t != target &&
+                    !t.matches(Regex("^\\d+人$")) &&
                     !systemLabels.any { lbl -> t == lbl || t.startsWith("群成员") || t.startsWith("查看") } &&
                     !t.startsWith("由微信") && !t.startsWith("该群由微信") && !t.startsWith("此群") &&
                     t != "＠微信" && t != "@微信"
@@ -756,32 +757,10 @@ class WeComExtendedExecutor(
         val inputRect = android.graphics.Rect()
         inputNode.getBoundsInScreen(inputRect)
         if (inputRect.height() <= 0) return false
-
         val dm = service.resources.displayMetrics
-        val minY = inputRect.centerY() - 120
-        val maxY = inputRect.centerY() + 120
-
-        // Locate the rightmost node on the exact same row as the chat EditText (never the top-right More icon).
-        var bestNode: AccessibilityNodeInfo? = null
-        var bestRight = inputRect.right
-        fun walk(node: AccessibilityNodeInfo) {
-            val r = android.graphics.Rect()
-            node.getBoundsInScreen(r)
-            if (r.width() in 40..220 && r.height() in 40..220 &&
-                r.centerY() in minY..maxY && r.left >= inputRect.right - 20 && r.right > bestRight
-            ) {
-                bestRight = r.right
-                bestNode = node
-            }
-            for (i in 0 until node.childCount) {
-                node.getChild(i)?.let { walk(it) }
-            }
-        }
-        walk(chatRoot)
-        if (bestNode != null) {
-            return HumanGesture.tapNodeOrBounds(service, bestNode!!)
-        }
-        return HumanGesture.tapPoint(service, dm.widthPixels - 70f, inputRect.exactCenterY())
+        // The '+' button in WeCom 5.0.x is always the rightmost icon aligned horizontally with the chat EditText (iv1).
+        val plusX = dm.widthPixels - (dm.widthPixels * 0.068f)
+        return HumanGesture.tapPoint(service, plusX, inputRect.exactCenterY())
     }
 
     private suspend fun openGroupSettings(target: String, rule: RuleConfig): Boolean {

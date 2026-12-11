@@ -2,6 +2,12 @@
 
 All notable changes to **DockBridge** are documented in this file.
 
+## [0.0.15] - 2026-12-11
+
+### Fixed
+- **Direct `+` Coordinate Tap (`type=218`/`208`/`209`)**: Tap exact horizontal-aligned rightmost `+` coordinate (`width - 6.8%`, `inputRect.centerY`) beside WeCom 5.0.16 `iv1` input bar.
+- **Pure Group Member List (`type=512`)**: Filtered out member count (`3人`) and chat-history tabs (`文件`, `图片/视频`, `链接`, `小程序`).
+
 ## [0.0.14] - 2026-12-11
 
 ### Fixed

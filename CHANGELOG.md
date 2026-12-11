@@ -2,6 +2,12 @@
 
 All notable changes to **DockBridge** are documented in this file.
 
+## [0.0.11] - 2026-12-11
+
+### Added
+- **Full Recommended WorkTool REST API Parity**: Implemented all non-deprecated WorkTool Apifox endpoints (`/robot/robotInfo/get|online|onlineInfos|update`, `/robot/robotInfo/callBack/bind|get|deleteByType`, `/wework/listRawMessage`, `/robot/rawMsg/list`, `/robot/qaLog/list`, `/thirdQa2`, `/thirdQa3`), with automatic online/offline/result webhook callbacks (`type=1,5,6`) and SQLite persistence.
+- **Command Validation & Deprecated Rejection**: Enforced WorkTool 100-item batch cap, priority `0–10000` validation, and explicit rejection of deprecated/not-recommended commands (`type=205`, `type=211`).
+
 ## [0.0.10] - 2026-12-11
 
 ### Added & Fixed

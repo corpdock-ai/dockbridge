@@ -179,6 +179,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /wework/sendRawMessage", s.withAuth(s.handleSendRawMessage))
 	mux.HandleFunc("POST /wework/clearQueue", s.withAuth(s.handleClearQueue))
 	mux.HandleFunc("POST /api/v1/send", s.withAuth(s.handleSendRawMessage))
+	s.registerWorkToolRoutes(mux)
 	return mux
 }
 
@@ -274,9 +275,9 @@ func (s *Server) handleReloadRules(w http.ResponseWriter, _ *http.Request) {
 	})
 }
 
-func (s *Server) handleListCommands(w http.ResponseWriter, _ *http.Request) {
+func (s *Server) handleListCommands(w http.ResponseWriter, r *http.Request) {
 	if s.db != nil {
-		if list, err := s.db.ListCommands(50); err == nil {
+		if list, err := s.db.ListCommands(queryRobotID(r), "", 0, 1, 50); err == nil {
 			writeJSON(w, http.StatusOK, map[string]any{"code": 200, "commands": list})
 			return
 		}
@@ -299,7 +300,7 @@ func (s *Server) handleListCommands(w http.ResponseWriter, _ *http.Request) {
 func (s *Server) handleListMessages(w http.ResponseWriter, r *http.Request) {
 	roomFilter := strings.TrimSpace(r.URL.Query().Get("room"))
 	if s.db != nil {
-		if list, err := s.db.ListInbounds(roomFilter, 50); err == nil {
+		if list, err := s.db.ListInbounds(queryRobotID(r), roomFilter, 1, 50); err == nil {
 			writeJSON(w, http.StatusOK, map[string]any{"code": 200, "messages": list})
 			return
 		}
@@ -381,8 +382,8 @@ func (s *Server) handleSendRawMessage(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"code": 400, "message": "invalid JSON: " + err.Error()})
 		return
 	}
-	if len(req.List) == 0 {
-		writeJSON(w, http.StatusBadRequest, map[string]any{"code": 400, "message": "command list cannot be empty"})
+	if err := validateRawCommands(req.List); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"code": 400, "message": err.Error()})
 		return
 	}
 
@@ -393,7 +394,8 @@ func (s *Server) handleSendRawMessage(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"code":    200,
-		"message": "queued",
+		"message": "success",
+		"data":    reqID,
 		"req_id":  reqID,
 		"robotId": robotID,
 		"count":   len(req.List),
@@ -440,9 +442,14 @@ func (s *Server) DispatchRawCommands(robotID string, items []protocol.RawCommand
 	}
 	s.mu.Unlock()
 	if s.db != nil {
+		firstType := 0
+		if len(items) > 0 {
+			firstType = items[0].Type
+		}
 		_ = s.db.SaveCommand(store.CommandRecord{
 			ReqID:     reqID,
 			RobotID:   robotID,
+			CmdType:   firstType,
 			Status:    "queued",
 			Payload:   string(payload),
 			CreatedAt: now,
@@ -497,6 +504,12 @@ func (s *Server) handleDeviceWS(w http.ResponseWriter, r *http.Request) {
 	s.mu.Unlock()
 
 	log.Printf("[dockbridge] device connected: robotId=%s remote=%s", robotID, r.RemoteAddr)
+	if s.db != nil {
+		_ = s.db.RecordOnlineEvent(robotID, "online", r.RemoteAddr)
+	}
+	s.notifyBoundCallback(robotID, 5, map[string]any{
+		"robotId": robotID, "type": 5, "event": "online", "remoteAddr": r.RemoteAddr, "runTime": time.Now().UnixMilli(),
+	})
 
 	// Push latest external UI rules immediately on connect.
 	if len(rules) > 0 {
@@ -515,6 +528,12 @@ func (s *Server) handleDeviceWS(w http.ResponseWriter, r *http.Request) {
 		}
 		s.mu.Unlock()
 		_ = conn.Close()
+		if s.db != nil {
+			_ = s.db.RecordOnlineEvent(robotID, "offline", r.RemoteAddr)
+		}
+		s.notifyBoundCallback(robotID, 6, map[string]any{
+			"robotId": robotID, "type": 6, "event": "offline", "runTime": time.Now().UnixMilli(),
+		})
 		log.Printf("[dockbridge] device disconnected: robotId=%s", robotID)
 	}()
 
@@ -595,6 +614,25 @@ func (s *Server) handleDeviceWS(w http.ResponseWriter, r *http.Request) {
 				if s.db != nil {
 					_ = s.db.UpdateCommandAck(ack.ReqID, ack.Success, ack.ErrorMsg, ack.LatencyMs)
 				}
+				errCode := 0
+				if !ack.Success {
+					errCode = ack.ErrorCode
+					if errCode == 0 {
+						errCode = 1
+					}
+				}
+				s.notifyBoundCallback(robotID, 1, map[string]any{
+					"messageId":   ack.ReqID,
+					"robotId":     robotID,
+					"errorCode":   errCode,
+					"errorReason": ack.ErrorMsg,
+					"runTime":     time.Now().UnixMilli(),
+					"timeCost":    ack.LatencyMs,
+					"type":        1,
+					"rawMsg":      ack.RawMsg,
+					"successList": ack.SuccessList,
+					"failList":    ack.FailList,
+				})
 				log.Printf("[dockbridge] command_ack robot=%s req=%s ok=%v err=%s", robotID, ack.ReqID, ack.Success, ack.ErrorMsg)
 			}
 		}

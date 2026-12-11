@@ -1,0 +1,287 @@
+package ai.corpdock.dockbridge.engine
+
+import android.accessibilityservice.AccessibilityService
+import android.os.Bundle
+import android.view.accessibility.AccessibilityNodeInfo
+import ai.corpdock.dockbridge.config.LogBus
+import ai.corpdock.dockbridge.model.InboundMessage
+import ai.corpdock.dockbridge.model.RawCommandItem
+import ai.corpdock.dockbridge.model.RuleConfig
+import kotlinx.coroutines.delay
+import java.util.UUID
+import kotlin.random.Random
+
+/**
+ * Rule-driven WeCom UI Accessibility executor (zero Hook, zero memory patching).
+ */
+class WeComExecutor(
+    private val service: AccessibilityService,
+    private val ruleProvider: () -> RuleConfig,
+    private val robotIdProvider: () -> String
+) {
+    /**
+     * Guard: auto-reject incoming voice/video calls so unattended devices never freeze on a call screen.
+     */
+    fun guardRejectIncomingCall(): Boolean {
+        val rule = ruleProvider()
+        if (!rule.guards.autoRejectCall) return false
+        val root = service.rootInActiveWindow ?: return false
+        for (kw in rule.guards.rejectCallTexts) {
+            val nodes = root.findAccessibilityNodeInfosByText(kw)
+            val target = nodes.firstOrNull { it.isClickable || it.parent?.isClickable == true }
+            if (target != null) {
+                clickSelfOrParent(target)
+                LogBus.append("防卡死守卫：自动挂断语音/视频来电 ($kw)")
+                return true
+            }
+        }
+        return false
+    }
+
+    /**
+     * Scans the WeCom home chat list for an "[有人@我]" item, opens it, reads text nodes (0 OCR),
+     * optionally captures on-demand screenshots if images are present, then navigates back home.
+     */
+    suspend fun scanHomeForAtMeAndRead(): InboundMessage? {
+        val rule = ruleProvider()
+        val root = service.rootInActiveWindow ?: return null
+        if (root.packageName?.toString() != rule.targetPackage) return null
+
+        var hitNode: AccessibilityNodeInfo? = null
+        for (kw in rule.guards.atMeKeywords) {
+            val found = root.findAccessibilityNodeInfosByText(kw)
+            if (!found.isNullOrEmpty()) {
+                hitNode = found.first()
+                break
+            }
+        }
+        if (hitNode == null) return null
+
+        val rowTexts = collectTexts(hitNode.parent ?: hitNode)
+        val guessedRoom = rowTexts.firstOrNull { t ->
+            rule.guards.atMeKeywords.none { kw -> t.contains(kw) } && t.length in 1..40
+        } ?: "未知群聊"
+
+        if (!clickSelfOrParent(hitNode)) return null
+        delay(rule.polling.postClickDelayMs)
+
+        val chatRoot = service.rootInActiveWindow ?: return null
+        val allTexts = collectTexts(chatRoot)
+            .filter { it.isNotBlank() && it != rule.selectors.homeTabMessageText }
+        val roomTitle = readRoomTitle(chatRoot, rule) ?: guessedRoom
+
+        val imageNodes = findNodesByClass(chatRoot, rule.selectors.imageNodeClasses)
+            .filter { node ->
+                val rect = android.graphics.Rect()
+                node.getBoundsInScreen(rect)
+                rect.width() >= 140 && rect.height() >= 140
+            }
+
+        val imagesBase64 = mutableListOf<String>()
+        if (imageNodes.isNotEmpty() && rule.polling.maxImagesPerTurn > 0) {
+            val shot = ScreenCaptureHelper.captureBase64Png(service)
+            if (shot != null) {
+                imagesBase64.add(shot)
+            }
+        }
+
+        val spoken = allTexts.lastOrNull() ?: ""
+        val contextLines = allTexts.takeLast(12)
+
+        navigateBackToHome(rule)
+
+        return InboundMessage(
+            messageId = "dbm_" + UUID.randomUUID().toString().replace("-", "").take(16),
+            robotId = robotIdProvider(),
+            roomName = roomTitle,
+            roomType = 1,
+            senderName = "",
+            atMe = true,
+            textType = if (imagesBase64.isNotEmpty()) 3 else 1,
+            spoken = spoken,
+            contextMessages = contextLines,
+            imagesBase64 = imagesBase64,
+            timestampMs = System.currentTimeMillis()
+        )
+    }
+
+    /**
+     * Executes a single queued command (MVP: type 203 send text / @member).
+     */
+    suspend fun executeCommand(item: RawCommandItem): Pair<Boolean, String> {
+        val rule = ruleProvider()
+        if (item.type != 203) {
+            return false to "MVP 暂仅启用 type=203 发消息，后续按插件扩展 (got type=${item.type})"
+        }
+        if (item.titleList.isEmpty() || item.receivedContent.isBlank()) {
+            return false to "titleList 或 receivedContent 为空"
+        }
+
+        val minDelay = rule.polling.randomReplyDelayMinMs.coerceAtLeast(300)
+        val maxDelay = rule.polling.randomReplyDelayMaxMs.coerceAtLeast(minDelay + 100)
+        delay(Random.nextLong(minDelay, maxDelay))
+
+        for (targetTitle in item.titleList) {
+            val opened = openRoomBySearch(targetTitle, rule)
+            if (!opened) {
+                return false to "未能通过搜索打开目标会话: $targetTitle"
+            }
+            delay(rule.polling.postClickDelayMs)
+
+            val chatRoot = service.rootInActiveWindow
+                ?: return false to "打开会话后无法获取窗口根节点"
+            val inputNode = findFirstByClass(chatRoot, rule.selectors.chatInputClass)
+                ?: return false to "未找到聊天输入框 (${rule.selectors.chatInputClass})"
+
+            val finalText = buildString {
+                if (item.atList.isNotEmpty()) {
+                    item.atList.forEach { name ->
+                        append("@").append(name).append(" ")
+                    }
+                }
+                append(item.receivedContent)
+            }
+
+            val args = Bundle().apply {
+                putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, finalText)
+            }
+            inputNode.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+            val setOk = inputNode.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+            if (!setOk) {
+                return false to "向输入框写入文本失败"
+            }
+            delay(300)
+
+            val refreshedRoot = service.rootInActiveWindow ?: chatRoot
+            val sendBtn = findFirstByTexts(refreshedRoot, rule.selectors.sendButtonTexts)
+                ?: return false to "未找到发送按钮 (${rule.selectors.sendButtonTexts})"
+            clickSelfOrParent(sendBtn)
+            delay(400)
+            LogBus.append("已发送消息至 [$targetTitle] (${finalText.length} 字)")
+            navigateBackToHome(rule)
+        }
+        return true to ""
+    }
+
+    private suspend fun openRoomBySearch(targetTitle: String, rule: RuleConfig): Boolean {
+        val root = service.rootInActiveWindow ?: return false
+        val searchEntry = findFirstByContentDesc(root, rule.selectors.searchEntryDesc)
+            ?: findFirstByTexts(root, rule.selectors.searchEntryDesc)
+            ?: return false
+        clickSelfOrParent(searchEntry)
+        delay(rule.polling.postClickDelayMs)
+
+        val searchRoot = service.rootInActiveWindow ?: return false
+        val edit = findFirstByClass(searchRoot, rule.selectors.searchInputClass) ?: return false
+        val args = Bundle().apply {
+            putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, targetTitle)
+        }
+        edit.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+        edit.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+        delay(900)
+
+        val resultRoot = service.rootInActiveWindow ?: return false
+        val matches = resultRoot.findAccessibilityNodeInfosByText(targetTitle)
+        val targetNode = matches.firstOrNull { node ->
+            node.className?.toString() != rule.selectors.searchInputClass
+        } ?: return false
+        return clickSelfOrParent(targetNode)
+    }
+
+    private suspend fun navigateBackToHome(rule: RuleConfig) {
+        repeat(2) {
+            val root = service.rootInActiveWindow ?: return
+            val backBtn = findFirstByContentDesc(root, rule.selectors.backButtonDescs)
+            if (backBtn != null) {
+                clickSelfOrParent(backBtn)
+                delay(350)
+            } else {
+                service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
+                delay(350)
+            }
+        }
+    }
+
+    private fun readRoomTitle(root: AccessibilityNodeInfo, rule: RuleConfig): String? {
+        for (id in rule.selectors.roomTitleIds) {
+            val nodes = root.findAccessibilityNodeInfosByViewId(id)
+            val txt = nodes.firstOrNull()?.text?.toString()?.trim()
+            if (!txt.isNullOrEmpty()) return txt
+        }
+        return null
+    }
+
+    private fun clickSelfOrParent(node: AccessibilityNodeInfo): Boolean {
+        var cur: AccessibilityNodeInfo? = node
+        var depth = 0
+        while (cur != null && depth < 6) {
+            if (cur.isClickable) {
+                return cur.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+            }
+            cur = cur.parent
+            depth++
+        }
+        return false
+    }
+
+    private fun findFirstByClass(root: AccessibilityNodeInfo, className: String): AccessibilityNodeInfo? {
+        if (root.className?.toString() == className) return root
+        for (i in 0 until root.childCount) {
+            val child = root.getChild(i) ?: continue
+            val hit = findFirstByClass(child, className)
+            if (hit != null) return hit
+        }
+        return null
+    }
+
+    private fun findNodesByClass(root: AccessibilityNodeInfo, classes: List<String>): List<AccessibilityNodeInfo> {
+        val result = mutableListOf<AccessibilityNodeInfo>()
+        fun walk(node: AccessibilityNodeInfo) {
+            if (node.className?.toString() in classes) {
+                result.add(node)
+            }
+            for (i in 0 until node.childCount) {
+                node.getChild(i)?.let { walk(it) }
+            }
+        }
+        walk(root)
+        return result
+    }
+
+    private fun findFirstByTexts(root: AccessibilityNodeInfo, texts: List<String>): AccessibilityNodeInfo? {
+        for (t in texts) {
+            val list = root.findAccessibilityNodeInfosByText(t)
+            val exact = list.firstOrNull { it.text?.toString()?.trim() == t }
+            if (exact != null) return exact
+        }
+        return null
+    }
+
+    private fun findFirstByContentDesc(root: AccessibilityNodeInfo, descs: List<String>): AccessibilityNodeInfo? {
+        val desc = root.contentDescription?.toString()?.trim()
+        if (desc != null && descs.any { desc.contains(it, ignoreCase = true) }) {
+            return root
+        }
+        for (i in 0 until root.childCount) {
+            val child = root.getChild(i) ?: continue
+            val hit = findFirstByContentDesc(child, descs)
+            if (hit != null) return hit
+        }
+        return null
+    }
+
+    private fun collectTexts(root: AccessibilityNodeInfo): List<String> {
+        val out = mutableListOf<String>()
+        fun walk(node: AccessibilityNodeInfo) {
+            val txt = node.text?.toString()?.trim()
+            if (!txt.isNullOrEmpty()) {
+                out.add(txt)
+            }
+            for (i in 0 until node.childCount) {
+                node.getChild(i)?.let { walk(it) }
+            }
+        }
+        walk(root)
+        return out
+    }
+}

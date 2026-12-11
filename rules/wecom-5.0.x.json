@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "rule_version": "2026.12.11-wecom-5.0.x",
+  "target_package": "com.tencent.wework",
+  "supported_versions": ["5.0.0", "5.0.16"],
+  "notes": "Connect your Android 11+ device via ADB and dump the live WeCom hierarchy to refine exact resource IDs if a future WeCom release changes them.",
+  "polling": {
+    "scan_interval_ms": 2000,
+    "post_click_delay_ms": 600,
+    "random_reply_delay_min_ms": 1500,
+    "random_reply_delay_max_ms": 3500,
+    "max_images_per_turn": 2
+  },
+  "guards": {
+    "auto_reject_call": true,
+    "reject_call_texts": ["挂断", "拒绝", "取消"],
+    "at_me_keywords": ["[有人@我]", "[有人@我] "]
+  },
+  "selectors": {
+    "home_tab_message_text": "消息",
+    "search_entry_desc": ["搜索", "Search"],
+    "search_input_class": "android.widget.EditText",
+    "chat_list_classes": ["androidx.recyclerview.widget.RecyclerView", "android.widget.ListView"],
+    "chat_input_class": "android.widget.EditText",
+    "send_button_texts": ["发送", "Send"],
+    "back_button_descs": ["返回", "Back"],
+    "image_node_classes": ["android.widget.ImageView"],
+    "room_title_ids": [],
+    "unread_badge_ids": []
+  }
+}

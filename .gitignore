@@ -1,0 +1,28 @@
+# OS & Editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+
+# Go
+gateway/bin/
+gateway/*.test
+gateway/coverage.out
+
+# Android / Gradle
+android/.gradle/
+android/local.properties
+android/build/
+android/app/build/
+android/captures/
+android/*.iml
+android/app/*.iml
+android/*.apk
+android/*.aab
+android/keystore.properties
+android/*.jks
+
+# Env & Logs
+.env
+*.log

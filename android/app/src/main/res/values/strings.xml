@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">DockBridge</string>
+    <string name="accessibility_service_label">DockBridge 无障碍协作桥</string>
+    <string name="accessibility_service_desc">基于 Android 官方无障碍服务的开源企业微信协作桥（零 Hook、零内存修改、仅用于个人/团队内部消息桥接）。</string>
+</resources>

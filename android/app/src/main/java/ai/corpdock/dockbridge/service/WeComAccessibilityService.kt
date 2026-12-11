@@ -1,0 +1,121 @@
+package ai.corpdock.dockbridge.service
+
+import android.accessibilityservice.AccessibilityService
+import android.view.accessibility.AccessibilityEvent
+import ai.corpdock.dockbridge.config.LogBus
+import ai.corpdock.dockbridge.config.PrefsStore
+import ai.corpdock.dockbridge.engine.TaskQueueEngine
+import ai.corpdock.dockbridge.engine.WeComExecutor
+import ai.corpdock.dockbridge.model.CommandAck
+import ai.corpdock.dockbridge.model.RuleConfig
+import ai.corpdock.dockbridge.net.GatewayClient
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+class WeComAccessibilityService : AccessibilityService() {
+
+    companion object {
+        @Volatile
+        var instance: WeComAccessibilityService? = null
+            private set
+    }
+
+    private lateinit var prefs: PrefsStore
+    private lateinit var executor: WeComExecutor
+    private lateinit var queueEngine: TaskQueueEngine
+    private lateinit var gatewayClient: GatewayClient
+
+    @Volatile
+    private var ruleConfig: RuleConfig = RuleConfig()
+
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private var scanJob: Job? = null
+
+    override fun onServiceConnected() {
+        super.onServiceConnected()
+        instance = this
+        prefs = PrefsStore(applicationContext)
+        ruleConfig = prefs.loadRuleConfig()
+        LogBus.ruleVersion = ruleConfig.ruleVersion
+
+        executor = WeComExecutor(
+            service = this,
+            ruleProvider = { ruleConfig },
+            robotIdProvider = { prefs.robotId }
+        )
+
+        gatewayClient = GatewayClient(
+            onRulesSynced = { cfg, raw ->
+                ruleConfig = cfg
+                prefs.saveRuleJson(raw)
+            },
+            onCommandsReceived = { reqId, items ->
+                queueEngine.enqueue(reqId, items)
+            }
+        )
+
+        queueEngine = TaskQueueEngine(
+            onExecute = { queued -> executor.executeCommand(queued.item) },
+            onAck = { reqId, ok, err, latency ->
+                gatewayClient.sendAck(CommandAck(reqId, ok, err, latency))
+            }
+        )
+        queueEngine.start()
+        reconnectGateway()
+        startHomeScanner()
+
+        LogBus.append("DockBridge 无障碍服务已启动 (规则: ${ruleConfig.ruleVersion})")
+    }
+
+    fun reconnectGateway() {
+        if (!::gatewayClient.isInitialized) return
+        gatewayClient.connect(prefs.gatewayUrl, prefs.robotId, prefs.authToken)
+    }
+
+    fun clearQueue(): Int = if (::queueEngine.isInitialized) queueEngine.clear() else 0
+
+    fun queueSize(): Int = if (::queueEngine.isInitialized) queueEngine.size() else 0
+
+    private fun startHomeScanner() {
+        scanJob?.cancel()
+        scanJob = serviceScope.launch {
+            while (true) {
+                delay(ruleConfig.polling.scanIntervalMs.coerceAtLeast(1000))
+                if (queueEngine.isBusy) continue
+                try {
+                    if (executor.guardRejectIncomingCall()) continue
+                    val inbound = executor.scanHomeForAtMeAndRead()
+                    if (inbound != null) {
+                        LogBus.append("捕获新消息 [${inbound.roomName}] 图=${inbound.imagesBase64.size} 字=${inbound.spoken.take(24)}")
+                        gatewayClient.sendInbound(inbound)
+                    }
+                } catch (e: Exception) {
+                    LogBus.append("巡检异常: ${e.message}")
+                }
+            }
+        }
+    }
+
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        // Primary loop is driven by deterministic single-threaded scanner + mutex task queue.
+    }
+
+    override fun onInterrupt() {
+        LogBus.append("无障碍服务被系统中断")
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        scanJob?.cancel()
+        serviceScope.cancel()
+        if (::queueEngine.isInitialized) queueEngine.stop()
+        if (::gatewayClient.isInitialized) gatewayClient.disconnect()
+        instance = null
+        LogBus.append("DockBridge 无障碍服务已停止")
+    }
+}

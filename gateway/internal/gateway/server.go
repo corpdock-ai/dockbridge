@@ -1,0 +1,398 @@
+package gateway
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"net/http"
+	"os"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/gorilla/websocket"
+
+	"github.com/corpdock-ai/dockbridge/gateway/internal/bridge"
+	"github.com/corpdock-ai/dockbridge/gateway/internal/protocol"
+)
+
+// DeviceInfo exposes online status for a connected Android device.
+type DeviceInfo struct {
+	RobotID     string    `json:"robot_id"`
+	RemoteAddr  string    `json:"remote_addr"`
+	ConnectedAt time.Time `json:"connected_at"`
+	LastSeenAt  time.Time `json:"last_seen_at"`
+}
+
+type deviceConn struct {
+	robotID     string
+	remoteAddr  string
+	connectedAt time.Time
+	lastSeenAt  time.Time
+	conn        *websocket.Conn
+	writeMu     sync.Mutex
+}
+
+func (d *deviceConn) sendJSON(v any) error {
+	d.writeMu.Lock()
+	defer d.writeMu.Unlock()
+	_ = d.conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
+	return d.conn.WriteJSON(v)
+}
+
+// Config configures the DockBridge Go gateway.
+type Config struct {
+	Addr          string
+	AuthToken     string
+	RulesPath     string
+	WebhookURL    string
+	OpenAIBaseURL string
+	OpenAIAPIKey  string
+	OpenAIModel   string
+}
+
+// Server hosts the WebSocket device hub and WorkTool-compatible REST API.
+type Server struct {
+	cfg        Config
+	dispatcher *bridge.Dispatcher
+	upgrader   websocket.Upgrader
+
+	mu      sync.RWMutex
+	devices map[string]*deviceConn
+	rules   json.RawMessage
+}
+
+func NewServer(cfg Config) (*Server, error) {
+	s := &Server{
+		cfg: cfg,
+		upgrader: websocket.Upgrader{
+			ReadBufferSize:  64 << 10,
+			WriteBufferSize: 64 << 10,
+			CheckOrigin:     func(r *http.Request) bool { return true },
+		},
+		devices: make(map[string]*deviceConn),
+	}
+	if err := s.ReloadRules(); err != nil && cfg.RulesPath != "" {
+		log.Printf("[dockbridge] warning: could not load rules from %s: %v", cfg.RulesPath, err)
+	}
+	s.dispatcher = bridge.NewDispatcher(
+		cfg.WebhookURL,
+		cfg.OpenAIBaseURL,
+		cfg.OpenAIAPIKey,
+		cfg.OpenAIModel,
+		func(robotID, roomName, replyText string, atList []string) error {
+			_, err := s.DispatchRawCommands(robotID, []protocol.RawCommandItem{
+				{
+					Type:            203,
+					TitleList:       []string{roomName},
+					ReceivedContent: replyText,
+					AtList:          atList,
+					PriorityHigh:    true,
+				},
+			})
+			return err
+		},
+	)
+	return s, nil
+}
+
+// ReloadRules loads the external UI rule JSON file from disk.
+func (s *Server) ReloadRules() error {
+	if strings.TrimSpace(s.cfg.RulesPath) == "" {
+		return nil
+	}
+	raw, err := os.ReadFile(s.cfg.RulesPath)
+	if err != nil {
+		return err
+	}
+	if !json.Valid(raw) {
+		return errors.New("rules file is not valid JSON")
+	}
+	s.mu.Lock()
+	s.rules = json.RawMessage(raw)
+	s.mu.Unlock()
+	return nil
+}
+
+// Handler builds the HTTP router for the gateway.
+func (s *Server) Handler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /healthz", s.handleHealth)
+	mux.HandleFunc("GET /ws/device", s.handleDeviceWS)
+	mux.HandleFunc("GET /api/v1/devices", s.withAuth(s.handleListDevices))
+	mux.HandleFunc("GET /api/v1/rules", s.withAuth(s.handleGetRules))
+	mux.HandleFunc("POST /api/v1/rules/reload", s.withAuth(s.handleReloadRules))
+	mux.HandleFunc("POST /wework/sendRawMessage", s.withAuth(s.handleSendRawMessage))
+	mux.HandleFunc("POST /api/v1/send", s.withAuth(s.handleSendRawMessage))
+	return mux
+}
+
+func (s *Server) withAuth(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if s.cfg.AuthToken != "" {
+			got := strings.TrimSpace(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))
+			if got == "" {
+				got = strings.TrimSpace(r.URL.Query().Get("token"))
+			}
+			if got != s.cfg.AuthToken {
+				writeJSON(w, http.StatusUnauthorized, map[string]any{"code": 401, "message": "unauthorized"})
+				return
+			}
+		}
+		next(w, r)
+	}
+}
+
+func (s *Server) handleHealth(w http.ResponseWriter, _ *http.Request) {
+	s.mu.RLock()
+	online := len(s.devices)
+	s.mu.RUnlock()
+	writeJSON(w, http.StatusOK, map[string]any{
+		"status":         "ok",
+		"service":        "dockbridge-gateway",
+		"online_devices": online,
+	})
+}
+
+func (s *Server) handleListDevices(w http.ResponseWriter, _ *http.Request) {
+	s.mu.RLock()
+	list := make([]DeviceInfo, 0, len(s.devices))
+	for _, d := range s.devices {
+		list = append(list, DeviceInfo{
+			RobotID:     d.robotID,
+			RemoteAddr:  d.remoteAddr,
+			ConnectedAt: d.connectedAt,
+			LastSeenAt:  d.lastSeenAt,
+		})
+	}
+	s.mu.RUnlock()
+	writeJSON(w, http.StatusOK, map[string]any{"code": 0, "devices": list})
+}
+
+func (s *Server) handleGetRules(w http.ResponseWriter, _ *http.Request) {
+	s.mu.RLock()
+	rules := s.rules
+	s.mu.RUnlock()
+	if len(rules) == 0 {
+		writeJSON(w, http.StatusNotFound, map[string]any{"code": 404, "message": "rules not loaded"})
+		return
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(rules)
+}
+
+func (s *Server) handleReloadRules(w http.ResponseWriter, _ *http.Request) {
+	if err := s.ReloadRules(); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"code": 400, "message": err.Error()})
+		return
+	}
+	s.mu.RLock()
+	rules := s.rules
+	targets := make([]*deviceConn, 0, len(s.devices))
+	for _, d := range s.devices {
+		targets = append(targets, d)
+	}
+	s.mu.RUnlock()
+
+	pushed := 0
+	for _, dev := range targets {
+		if err := dev.sendJSON(protocol.Envelope{
+			Cmd:     "sync_rules",
+			ReqID:   newReqID(),
+			RobotID: dev.robotID,
+			Payload: rules,
+		}); err == nil {
+			pushed++
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"code":           200,
+		"message":        "rules reloaded and broadcast",
+		"pushed_devices": pushed,
+	})
+}
+
+func (s *Server) handleSendRawMessage(w http.ResponseWriter, r *http.Request) {
+	robotID := strings.TrimSpace(r.URL.Query().Get("robotId"))
+	if robotID == "" {
+		robotID = strings.TrimSpace(r.URL.Query().Get("robot_id"))
+	}
+	if robotID == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"code": 400, "message": "missing robotId query parameter"})
+		return
+	}
+
+	body, err := io.ReadAll(io.LimitReader(r.Body, 16<<20))
+	if err != nil || len(body) == 0 {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"code": 400, "message": "empty request body"})
+		return
+	}
+	var req protocol.SendRawMessageRequest
+	if err := json.Unmarshal(body, &req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"code": 400, "message": "invalid JSON: " + err.Error()})
+		return
+	}
+	if len(req.List) == 0 {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"code": 400, "message": "command list cannot be empty"})
+		return
+	}
+
+	reqID, err := s.DispatchRawCommands(robotID, req.List)
+	if err != nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"code": 503, "message": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"code":    200,
+		"message": "queued",
+		"req_id":  reqID,
+		"robotId": robotID,
+		"count":   len(req.List),
+	})
+}
+
+// DispatchRawCommands pushes a batch of commands to the target Android device over WebSocket.
+func (s *Server) DispatchRawCommands(robotID string, items []protocol.RawCommandItem) (string, error) {
+	s.mu.RLock()
+	dev, ok := s.devices[robotID]
+	s.mu.RUnlock()
+	if !ok {
+		return "", fmt.Errorf("device %q is offline", robotID)
+	}
+	payload, err := json.Marshal(items)
+	if err != nil {
+		return "", err
+	}
+	reqID := newReqID()
+	env := protocol.Envelope{
+		Cmd:     "exec_command",
+		ReqID:   reqID,
+		RobotID: robotID,
+		Payload: payload,
+	}
+	if err := dev.sendJSON(env); err != nil {
+		return "", fmt.Errorf("push to device %q failed: %w", robotID, err)
+	}
+	return reqID, nil
+}
+
+func (s *Server) handleDeviceWS(w http.ResponseWriter, r *http.Request) {
+	if s.cfg.AuthToken != "" {
+		tok := strings.TrimSpace(r.URL.Query().Get("token"))
+		if tok == "" {
+			tok = strings.TrimSpace(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))
+		}
+		if tok != s.cfg.AuthToken {
+			writeJSON(w, http.StatusUnauthorized, map[string]any{"code": 401, "message": "unauthorized device"})
+			return
+		}
+	}
+	robotID := strings.TrimSpace(r.URL.Query().Get("robotId"))
+	if robotID == "" {
+		robotID = strings.TrimSpace(r.URL.Query().Get("robot_id"))
+	}
+	if robotID == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"code": 400, "message": "missing robotId"})
+		return
+	}
+
+	conn, err := s.upgrader.Upgrade(w, r, nil)
+	if err != nil {
+		return
+	}
+	// Allow up to 20 MiB frames for on-demand Base64 screenshots.
+	conn.SetReadLimit(20 << 20)
+
+	now := time.Now().UTC()
+	dc := &deviceConn{
+		robotID:     robotID,
+		remoteAddr:  r.RemoteAddr,
+		connectedAt: now,
+		lastSeenAt:  now,
+		conn:        conn,
+	}
+
+	s.mu.Lock()
+	if old, exists := s.devices[robotID]; exists {
+		_ = old.conn.Close()
+	}
+	s.devices[robotID] = dc
+	rules := s.rules
+	s.mu.Unlock()
+
+	log.Printf("[dockbridge] device connected: robotId=%s remote=%s", robotID, r.RemoteAddr)
+
+	// Push latest external UI rules immediately on connect.
+	if len(rules) > 0 {
+		_ = dc.sendJSON(protocol.Envelope{
+			Cmd:     "sync_rules",
+			ReqID:   newReqID(),
+			RobotID: robotID,
+			Payload: rules,
+		})
+	}
+
+	defer func() {
+		s.mu.Lock()
+		if cur, ok := s.devices[robotID]; ok && cur == dc {
+			delete(s.devices, robotID)
+		}
+		s.mu.Unlock()
+		_ = conn.Close()
+		log.Printf("[dockbridge] device disconnected: robotId=%s", robotID)
+	}()
+
+	for {
+		var env protocol.Envelope
+		if err := conn.ReadJSON(&env); err != nil {
+			return
+		}
+		s.mu.Lock()
+		dc.lastSeenAt = time.Now().UTC()
+		s.mu.Unlock()
+
+		switch env.Cmd {
+		case "ping":
+			_ = dc.sendJSON(protocol.Envelope{Cmd: "pong", ReqID: env.ReqID, RobotID: robotID})
+		case "inbound_message":
+			var msg protocol.InboundMessage
+			if err := json.Unmarshal(env.Payload, &msg); err != nil {
+				log.Printf("[dockbridge] invalid inbound_message from %s: %v", robotID, err)
+				continue
+			}
+			if msg.RobotID == "" {
+				msg.RobotID = robotID
+			}
+			go func(m protocol.InboundMessage) {
+				ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+				defer cancel()
+				if err := s.dispatcher.HandleInbound(ctx, m); err != nil {
+					log.Printf("[dockbridge] dispatch error (robot=%s room=%s): %v", m.RobotID, m.RoomName, err)
+				}
+			}(msg)
+		case "command_ack":
+			var ack protocol.CommandAck
+			if err := json.Unmarshal(env.Payload, &ack); err == nil {
+				log.Printf("[dockbridge] command_ack robot=%s req=%s ok=%v err=%s", robotID, ack.ReqID, ack.Success, ack.ErrorMsg)
+			}
+		}
+	}
+}
+
+func newReqID() string {
+	var b [8]byte
+	_, _ = rand.Read(b[:])
+	return "db_" + hex.EncodeToString(b[:])
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}

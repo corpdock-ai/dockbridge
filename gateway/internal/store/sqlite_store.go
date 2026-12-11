@@ -14,15 +14,16 @@ import (
 
 // CommandRecord persists outbound command execution lifecycle.
 type CommandRecord struct {
-	ReqID     string    `json:"messageId"`
-	RobotID   string    `json:"robotId"`
-	CmdType   int       `json:"type"`
-	Status    string    `json:"status"`
-	ErrorMsg  string    `json:"errorReason,omitempty"`
-	LatencyMs int64     `json:"timeCost,omitempty"`
-	Payload   string    `json:"rawMsg,omitempty"`
-	CreatedAt time.Time `json:"createTime"`
-	UpdatedAt time.Time `json:"updateTime"`
+	ReqID      string    `json:"messageId"`
+	RobotID    string    `json:"robotId"`
+	CmdType    int       `json:"type"`
+	Status     string    `json:"status"`
+	ErrorMsg   string    `json:"errorReason,omitempty"`
+	ResultData string    `json:"resultData,omitempty"`
+	LatencyMs  int64     `json:"timeCost,omitempty"`
+	Payload    string    `json:"rawMsg,omitempty"`
+	CreatedAt  time.Time `json:"createTime"`
+	UpdatedAt  time.Time `json:"updateTime"`
 }
 
 // InboundRecord persists received chat messages for full audit & replay.
@@ -70,7 +71,7 @@ type OnlineLog struct {
 // or swap in PostgreSQL later without changing gateway logic.
 type Store interface {
 	SaveCommand(rec CommandRecord) error
-	UpdateCommandAck(reqID string, ok bool, errMsg string, latencyMs int64) error
+	UpdateCommandAck(reqID string, ok bool, errMsg string, latencyMs int64, resultData string) error
 	GetCommand(reqID string) (*CommandRecord, bool, error)
 	ListCommands(robotID, msgID string, cmdType, page, size int) ([]CommandRecord, error)
 	SaveInbound(rec InboundRecord) error
@@ -118,6 +119,7 @@ CREATE TABLE IF NOT EXISTS command_records (
 	cmd_type INTEGER NOT NULL DEFAULT 0,
 	status TEXT NOT NULL,
 	error_msg TEXT NOT NULL DEFAULT '',
+	result_data TEXT NOT NULL DEFAULT '',
 	latency_ms INTEGER NOT NULL DEFAULT 0,
 	payload TEXT NOT NULL DEFAULT '',
 	created_at TEXT NOT NULL,
@@ -170,8 +172,9 @@ CREATE INDEX IF NOT EXISTS idx_online_logs_robot ON robot_online_logs(robot_id, 
 		_ = db.Close()
 		return nil, fmt.Errorf("init sqlite schema: %w", err)
 	}
-	// Idempotent column migration for existing v0.0.10 databases
+	// Idempotent column migrations for existing databases
 	_, _ = db.Exec(`ALTER TABLE command_records ADD COLUMN cmd_type INTEGER NOT NULL DEFAULT 0`)
+	_, _ = db.Exec(`ALTER TABLE command_records ADD COLUMN result_data TEXT NOT NULL DEFAULT ''`)
 	return &SQLiteStore{db: db}, nil
 }
 
@@ -184,37 +187,37 @@ func (s *SQLiteStore) Close() error {
 
 func (s *SQLiteStore) SaveCommand(rec CommandRecord) error {
 	_, err := s.db.Exec(`
-		INSERT INTO command_records(req_id, robot_id, cmd_type, status, error_msg, latency_ms, payload, created_at, updated_at)
-		VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)
+		INSERT INTO command_records(req_id, robot_id, cmd_type, status, error_msg, result_data, latency_ms, payload, created_at, updated_at)
+		VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(req_id) DO UPDATE SET
 			cmd_type=excluded.cmd_type, status=excluded.status, error_msg=excluded.error_msg,
-			latency_ms=excluded.latency_ms, updated_at=excluded.updated_at`,
-		rec.ReqID, rec.RobotID, rec.CmdType, rec.Status, rec.ErrorMsg, rec.LatencyMs, rec.Payload,
+			result_data=excluded.result_data, latency_ms=excluded.latency_ms, updated_at=excluded.updated_at`,
+		rec.ReqID, rec.RobotID, rec.CmdType, rec.Status, rec.ErrorMsg, rec.ResultData, rec.LatencyMs, rec.Payload,
 		rec.CreatedAt.UTC().Format(time.RFC3339Nano),
 		rec.UpdatedAt.UTC().Format(time.RFC3339Nano),
 	)
 	return err
 }
 
-func (s *SQLiteStore) UpdateCommandAck(reqID string, ok bool, errMsg string, latencyMs int64) error {
+func (s *SQLiteStore) UpdateCommandAck(reqID string, ok bool, errMsg string, latencyMs int64, resultData string) error {
 	status := "failed"
 	if ok {
 		status = "succeeded"
 	}
 	_, err := s.db.Exec(`
-		UPDATE command_records SET status=?, error_msg=?, latency_ms=?, updated_at=? WHERE req_id=?`,
-		status, errMsg, latencyMs, time.Now().UTC().Format(time.RFC3339Nano), reqID,
+		UPDATE command_records SET status=?, error_msg=?, result_data=?, latency_ms=?, updated_at=? WHERE req_id=?`,
+		status, errMsg, resultData, latencyMs, time.Now().UTC().Format(time.RFC3339Nano), reqID,
 	)
 	return err
 }
 
 func (s *SQLiteStore) GetCommand(reqID string) (*CommandRecord, bool, error) {
 	row := s.db.QueryRow(`
-		SELECT req_id, robot_id, cmd_type, status, error_msg, latency_ms, payload, created_at, updated_at
+		SELECT req_id, robot_id, cmd_type, status, error_msg, result_data, latency_ms, payload, created_at, updated_at
 		FROM command_records WHERE req_id=?`, reqID)
 	var rec CommandRecord
 	var cAt, uAt string
-	if err := row.Scan(&rec.ReqID, &rec.RobotID, &rec.CmdType, &rec.Status, &rec.ErrorMsg, &rec.LatencyMs, &rec.Payload, &cAt, &uAt); err != nil {
+	if err := row.Scan(&rec.ReqID, &rec.RobotID, &rec.CmdType, &rec.Status, &rec.ErrorMsg, &rec.ResultData, &rec.LatencyMs, &rec.Payload, &cAt, &uAt); err != nil {
 		if err == sql.ErrNoRows {
 			return nil, false, nil
 		}
@@ -250,7 +253,7 @@ func (s *SQLiteStore) ListCommands(robotID, msgID string, cmdType, page, size in
 	}
 	args = append(args, size, offset)
 	q := fmt.Sprintf(`
-		SELECT req_id, robot_id, cmd_type, status, error_msg, latency_ms, payload, created_at, updated_at
+		SELECT req_id, robot_id, cmd_type, status, error_msg, result_data, latency_ms, payload, created_at, updated_at
 		FROM command_records WHERE %s ORDER BY updated_at DESC LIMIT ? OFFSET ?`, strings.Join(where, " AND "))
 
 	rows, err := s.db.Query(q, args...)
@@ -263,7 +266,7 @@ func (s *SQLiteStore) ListCommands(robotID, msgID string, cmdType, page, size in
 	for rows.Next() {
 		var rec CommandRecord
 		var cAt, uAt string
-		if err := rows.Scan(&rec.ReqID, &rec.RobotID, &rec.CmdType, &rec.Status, &rec.ErrorMsg, &rec.LatencyMs, &rec.Payload, &cAt, &uAt); err != nil {
+		if err := rows.Scan(&rec.ReqID, &rec.RobotID, &rec.CmdType, &rec.Status, &rec.ErrorMsg, &rec.ResultData, &rec.LatencyMs, &rec.Payload, &cAt, &uAt); err != nil {
 			return nil, err
 		}
 		rec.CreatedAt, _ = time.Parse(time.RFC3339Nano, cAt)

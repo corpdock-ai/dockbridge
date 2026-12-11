@@ -24,17 +24,37 @@ data class InboundMessage(
     @SerializedName("timestamp_ms") val timestampMs: Long = System.currentTimeMillis()
 )
 
+data class FriendInfo(
+    @SerializedName("phone") val phone: String = "",
+    @SerializedName("name") val name: String = "",
+    @SerializedName("markName") val markName: String = "",
+    @SerializedName("tagList") val tagList: List<String> = emptyList(),
+    @SerializedName("leavingMsg") val leavingMsg: String = ""
+)
+
 data class RawCommandItem(
     @SerializedName("type") val type: Int = 203,
     @SerializedName("titleList") val titleList: List<String> = emptyList(),
     @SerializedName("receivedContent") val receivedContent: String = "",
     @SerializedName("atList") val atList: List<String> = emptyList(),
     @SerializedName("groupName") val groupName: String = "",
+    @SerializedName("newGroupName") val newGroupName: String = "",
+    @SerializedName("groupRemark") val groupRemark: String = "",
+    @SerializedName("groupTemplate") val groupTemplate: String = "",
+    @SerializedName("groupAnnouncement") val groupAnnouncement: String = "",
+    @SerializedName("newGroupAnnouncement") val newGroupAnnouncement: String = "",
+    @SerializedName("selectList") val selectList: List<String> = emptyList(),
+    @SerializedName("removeList") val removeList: List<String> = emptyList(),
+    @SerializedName("nameList") val nameList: List<String> = emptyList(),
+    @SerializedName("showMessageHistory") val showMessageHistory: Boolean = false,
     @SerializedName("objectName") val objectName: String = "",
     @SerializedName("originalContent") val originalContent: String = "",
     @SerializedName("fileUrl") val fileUrl: String = "",
     @SerializedName("fileType") val fileType: String = "",
     @SerializedName("imageBase64") val imageBase64: String = "",
+    @SerializedName("extraText") val extraText: String = "",
+    @SerializedName("textType") val textType: Int = 0,
+    @SerializedName("friend") val friend: FriendInfo? = null,
     @SerializedName("up") val priorityHigh: Boolean = false,
     @SerializedName("priority") val priority: Int = 0
 )

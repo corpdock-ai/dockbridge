@@ -36,6 +36,55 @@ object HumanGesture {
         return tapPoint(service, rect.exactCenterX(), rect.exactCenterY())
     }
 
+    suspend fun longPressNodeOrBounds(
+        service: AccessibilityService,
+        node: AccessibilityNodeInfo,
+        durationMs: Long = 900L
+    ): Boolean {
+        var cur: AccessibilityNodeInfo? = node
+        var depth = 0
+        while (cur != null && depth < 5) {
+            if (cur.isLongClickable) {
+                if (cur.performAction(AccessibilityNodeInfo.ACTION_LONG_CLICK)) {
+                    return true
+                }
+            }
+            cur = cur.parent
+            depth++
+        }
+        val rect = Rect()
+        node.getBoundsInScreen(rect)
+        if (rect.width() <= 0 || rect.height() <= 0) return false
+        return suspendCancellableCoroutine { cont ->
+            val path = Path().apply { moveTo(rect.exactCenterX(), rect.exactCenterY()) }
+            val gesture = GestureDescription.Builder()
+                .addStroke(GestureDescription.StrokeDescription(path, 0L, durationMs))
+                .build()
+            val dispatched = service.dispatchGesture(
+                gesture,
+                object : AccessibilityService.GestureResultCallback() {
+                    override fun onCompleted(gestureDescription: GestureDescription?) {
+                        if (cont.isActive) cont.resume(true)
+                    }
+
+                    override fun onCancelled(gestureDescription: GestureDescription?) {
+                        if (cont.isActive) cont.resume(false)
+                    }
+                },
+                null
+            )
+            if (!dispatched && cont.isActive) {
+                cont.resume(false)
+            }
+        }
+    }
+
+    suspend fun scrollDown(service: AccessibilityService): Boolean {
+        val dm = service.resources.displayMetrics
+        val cx = dm.widthPixels * 0.5f
+        return swipeHuman(service, cx, dm.heightPixels * 0.78f, cx, dm.heightPixels * 0.25f)
+    }
+
     suspend fun tapPoint(
         service: AccessibilityService,
         x: Float,

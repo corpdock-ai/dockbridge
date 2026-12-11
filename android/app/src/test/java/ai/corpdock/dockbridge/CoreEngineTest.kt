@@ -43,5 +43,13 @@ class CoreEngineTest {
         assertEquals("sync_rules", env.cmd)
         val cfg = gson.fromJson(env.payload, RuleConfig::class.java)
         assertEquals("2026-test", cfg.ruleVersion)
+
+        val cmdJson = """{"type":213,"groupName":"1群","selectList":["张三"],"friend":{"phone":"13800138000","markName":"VIP"},"up":true,"priority":500}"""
+        val item = gson.fromJson(cmdJson, RawCommandItem::class.java)
+        assertEquals(213, item.type)
+        assertEquals("13800138000", item.friend?.phone)
+        assertEquals("VIP", item.friend?.markName)
+        assertTrue(item.priorityHigh)
+        assertEquals(500, item.priority)
     }
 }

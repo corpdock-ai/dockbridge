@@ -33,10 +33,12 @@ class WeComExecutor(
         registry.register(238) { item -> sendBatchTextsCommand(item) }
         registry.register(500) { _ ->
             val rule = ruleProvider()
-            true to "online; rule=${rule.ruleVersion}; supported=${registry.supportedTypes()}"
+            val allTypes = (registry.supportedTypes() + listOf(304, 305)).distinct().sorted()
+            true to "online; rule=${rule.ruleVersion}; supported=$allTypes"
         }
         registry.register(513) { _ -> queryDeviceResourcesCommand() }
         registry.register(515) { item -> queryGroupNameCommand(item) }
+        WeComExtendedExecutor(service, this, ruleProvider).registerAll(registry)
     }
 
     suspend fun runGuards(): Boolean = PopupGuard.handleBlockingScreens(service, ruleProvider())
@@ -117,7 +119,7 @@ class WeComExecutor(
         return ok to err
     }
 
-    private suspend fun sendTextCommand(item: RawCommandItem): Pair<Boolean, String> {
+    internal suspend fun sendTextCommand(item: RawCommandItem): Pair<Boolean, String> {
         val rule = ruleProvider()
         if (item.titleList.isEmpty() || item.receivedContent.isBlank()) {
             return false to "titleList 或 receivedContent 为空"
@@ -241,7 +243,7 @@ class WeComExecutor(
         return true to """{"groupName":"$title","groupRemark":"$sub"}"""
     }
 
-    private fun inputTextWithFallback(inputNode: AccessibilityNodeInfo, text: String): Boolean {
+    internal fun inputTextWithFallback(inputNode: AccessibilityNodeInfo, text: String): Boolean {
         inputNode.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
         val args = Bundle().apply {
             putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
@@ -255,7 +257,7 @@ class WeComExecutor(
         return inputNode.performAction(AccessibilityNodeInfo.ACTION_PASTE)
     }
 
-    private suspend fun ensureWeComForeground(rule: RuleConfig) {
+    internal suspend fun ensureWeComForeground(rule: RuleConfig) {
         val pkg = service.rootInActiveWindow?.packageName?.toString()
         if (pkg == rule.targetPackage) return
         val intent = service.packageManager.getLaunchIntentForPackage(rule.targetPackage)
@@ -266,7 +268,7 @@ class WeComExecutor(
         }
     }
 
-    private suspend fun openRoomDirectOrSearch(targetTitle: String, rule: RuleConfig): Boolean {
+    internal suspend fun openRoomDirectOrSearch(targetTitle: String, rule: RuleConfig): Boolean {
         val root = service.rootInActiveWindow
         if (root != null) {
             // Fast path: if already inside target chat, return true immediately
@@ -313,7 +315,7 @@ class WeComExecutor(
         return HumanGesture.tapNodeOrBounds(service, targetNode)
     }
 
-    private fun findFirstByIds(root: AccessibilityNodeInfo, ids: List<String>): AccessibilityNodeInfo? {
+    internal fun findFirstByIds(root: AccessibilityNodeInfo, ids: List<String>): AccessibilityNodeInfo? {
         for (id in ids) {
             val list = root.findAccessibilityNodeInfosByViewId(id)
             if (!list.isNullOrEmpty()) return list.first()
@@ -321,7 +323,7 @@ class WeComExecutor(
         return null
     }
 
-    private suspend fun navigateBackToHome(rule: RuleConfig) {
+    internal suspend fun navigateBackToHome(rule: RuleConfig) {
         repeat(3) {
             val root = service.rootInActiveWindow ?: return
             val hasHomeTab = root.findAccessibilityNodeInfosByText(rule.selectors.homeTabMessageText)
@@ -346,7 +348,7 @@ class WeComExecutor(
         return null
     }
 
-    private fun findFirstByClass(root: AccessibilityNodeInfo, className: String): AccessibilityNodeInfo? {
+    internal fun findFirstByClass(root: AccessibilityNodeInfo, className: String): AccessibilityNodeInfo? {
         if (root.className?.toString() == className) return root
         for (i in 0 until root.childCount) {
             val child = root.getChild(i) ?: continue
@@ -356,7 +358,7 @@ class WeComExecutor(
         return null
     }
 
-    private fun findNodesByClass(root: AccessibilityNodeInfo, classes: List<String>): List<AccessibilityNodeInfo> {
+    internal fun findNodesByClass(root: AccessibilityNodeInfo, classes: List<String>): List<AccessibilityNodeInfo> {
         val result = mutableListOf<AccessibilityNodeInfo>()
         fun walk(node: AccessibilityNodeInfo) {
             if (node.className?.toString() in classes) {
@@ -370,7 +372,7 @@ class WeComExecutor(
         return result
     }
 
-    private fun findFirstByTexts(root: AccessibilityNodeInfo, texts: List<String>): AccessibilityNodeInfo? {
+    internal fun findFirstByTexts(root: AccessibilityNodeInfo, texts: List<String>): AccessibilityNodeInfo? {
         for (t in texts) {
             val list = root.findAccessibilityNodeInfosByText(t)
             val exact = list.firstOrNull { it.text?.toString()?.trim() == t }
@@ -379,7 +381,7 @@ class WeComExecutor(
         return null
     }
 
-    private fun findFirstByContentDesc(root: AccessibilityNodeInfo, descs: List<String>): AccessibilityNodeInfo? {
+    internal fun findFirstByContentDesc(root: AccessibilityNodeInfo, descs: List<String>): AccessibilityNodeInfo? {
         val desc = root.contentDescription?.toString()?.trim()
         if (desc != null && descs.any { desc.contains(it, ignoreCase = true) }) {
             return root
@@ -392,7 +394,7 @@ class WeComExecutor(
         return null
     }
 
-    private fun collectTexts(root: AccessibilityNodeInfo): List<String> {
+    internal fun collectTexts(root: AccessibilityNodeInfo): List<String> {
         val out = mutableListOf<String>()
         fun walk(node: AccessibilityNodeInfo) {
             val cls = node.className?.toString() ?: ""

@@ -2,6 +2,12 @@
 
 All notable changes to **DockBridge** are documented in this file.
 
+## [0.0.13] - 2026-12-11
+
+### Added
+- **Complete 28 Recommended WorkTool Command Set on Android**: Implemented `WeComExtendedExecutor` and Android 11+ scoped `MediaStore` `MediaHelper` covering media/file push (`218`), WeDrive assets (`208`/`209`), message recall (`226`), group management (`206`/`207`/`219`/`239`/`243`/`245`), contacts/CRM (`213`/`220`/`225`/`234`/`236`), utilities (`221`/`235`/`237`), and async queries (`511`/`512`).
+- **Gateway Query Result Persistence**: Added `result_data` column to SQLite `command_records` so async query outputs (`500`/`511`/`512`/`513`/`515`/`239`) are persisted and returned by `GET /api/v1/commands/{reqId}` and `GET /robot/rawMsg/list`.
+
 ## [0.0.12] - 2026-12-11
 
 ### Added

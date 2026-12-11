@@ -20,7 +20,7 @@ func TestSQLiteStorePersistenceAndFilter(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("SaveCommand: %v", err)
 	}
-	if err := st.UpdateCommandAck("req-1", true, "", 350); err != nil {
+	if err := st.UpdateCommandAck("req-1", true, "", 350, `{"battery":88}`); err != nil {
 		t.Fatalf("UpdateCommandAck: %v", err)
 	}
 	if err := st.SaveInbound(InboundRecord{
@@ -50,7 +50,7 @@ func TestSQLiteStorePersistenceAndFilter(t *testing.T) {
 	defer st2.Close()
 
 	rec, ok, err := st2.GetCommand("req-1")
-	if err != nil || !ok || rec.Status != "succeeded" || rec.LatencyMs != 350 || rec.CmdType != 203 {
+	if err != nil || !ok || rec.Status != "succeeded" || rec.LatencyMs != 350 || rec.CmdType != 203 || rec.ResultData != `{"battery":88}` {
 		t.Fatalf("unexpected persisted command: %+v ok=%v err=%v", rec, ok, err)
 	}
 	msgs, err := st2.ListInbounds("android-11", "1群", 1, 10)

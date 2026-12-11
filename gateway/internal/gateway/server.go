@@ -41,6 +41,7 @@ type CommandRecord struct {
 	RobotID    string    `json:"robot_id"`
 	Status     string    `json:"status"` // queued | succeeded | failed
 	ErrorMsg   string    `json:"error_msg,omitempty"`
+	ResultData string    `json:"result_data,omitempty"`
 	LatencyMs  int64     `json:"latency_ms,omitempty"`
 	CreatedAt  time.Time `json:"created_at"`
 	UpdatedAt  time.Time `json:"updated_at"`
@@ -607,12 +608,13 @@ func (s *Server) handleDeviceWS(w http.ResponseWriter, r *http.Request) {
 						rec.Status = "failed"
 					}
 					rec.ErrorMsg = ack.ErrorMsg
+					rec.ResultData = ack.RawMsg
 					rec.LatencyMs = ack.LatencyMs
 					rec.UpdatedAt = time.Now().UTC()
 				}
 				s.mu.Unlock()
 				if s.db != nil {
-					_ = s.db.UpdateCommandAck(ack.ReqID, ack.Success, ack.ErrorMsg, ack.LatencyMs)
+					_ = s.db.UpdateCommandAck(ack.ReqID, ack.Success, ack.ErrorMsg, ack.LatencyMs, ack.RawMsg)
 				}
 				errCode := 0
 				if !ack.Success {

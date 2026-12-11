@@ -82,6 +82,7 @@ type Config struct {
 	Addr          string
 	AuthToken     string
 	RulesPath     string
+	DSN           string // PostgreSQL DSN (postgres://...) or SQLite path; falls back to DBPath
 	DBPath        string
 	WebDir        string
 	WebhookURL    string
@@ -106,12 +107,17 @@ type Server struct {
 
 func NewServer(cfg Config) (*Server, error) {
 	var st store.Store
-	if strings.TrimSpace(cfg.DBPath) != "" {
-		opened, err := store.OpenSQLite(cfg.DBPath)
+	dbTarget := strings.TrimSpace(cfg.DSN)
+	if dbTarget == "" {
+		dbTarget = strings.TrimSpace(cfg.DBPath)
+	}
+	if dbTarget != "" {
+		opened, err := store.Open(dbTarget)
 		if err != nil {
-			return nil, fmt.Errorf("open sqlite store: %w", err)
+			return nil, fmt.Errorf("open database store: %w", err)
 		}
 		st = opened
+		log.Printf("[dockbridge] database initialized (driver=%s)", opened.Driver())
 	}
 	s := &Server{
 		cfg: cfg,
@@ -184,6 +190,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /wework/clearQueue", s.withAuth(s.handleClearQueue))
 	mux.HandleFunc("POST /api/v1/send", s.withAuth(s.handleSendRawMessage))
 	s.registerWorkToolRoutes(mux)
+	s.registerControlPlaneRoutes(mux)
 	mux.HandleFunc("GET /", s.handleFrontend)
 	return withCORS(mux)
 }
@@ -699,6 +706,7 @@ func (s *Server) handleDeviceWS(w http.ResponseWriter, r *http.Request) {
 					ImageCount:      len(msg.ImagesBase64),
 					ReceivedAt:      time.Now().UTC(),
 				})
+				s.recordInboundAsset(msg)
 			}
 			go func(m protocol.InboundMessage) {
 				ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
@@ -725,6 +733,7 @@ func (s *Server) handleDeviceWS(w http.ResponseWriter, r *http.Request) {
 				s.mu.Unlock()
 				if s.db != nil {
 					_ = s.db.UpdateCommandAck(ack.ReqID, ack.Success, ack.ErrorMsg, ack.LatencyMs, ack.RawMsg)
+					s.harvestCommandAckResult(robotID, ack)
 				}
 				errCode := 0
 				if !ack.Success {

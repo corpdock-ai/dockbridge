@@ -100,15 +100,84 @@ export interface DashboardStatsResponse {
   onlineDevices: number
   onlineIds: string[]
   data: {
+    dbDriver?: string
     totalCommands: number
     succeededCommands: number
     failedCommands: number
     queuedCommands: number
     totalInbounds: number
+    totalGroups?: number
+    totalRooms?: number
+    totalChatMessages?: number
+    totalContacts?: number
     avgLatencyMs: number
     typeBreakdown: TypeStat[]
     knownRobots: string[]
   }
+}
+
+export interface RoomGroup {
+  id: string
+  name: string
+  description?: string
+  color?: string
+  agentName?: string
+  agentWebhookUrl?: string
+  replyMode: 'at_only' | 'auto_all' | 'archive_only' | 'disabled' | string
+  systemPrompt?: string
+  roomCount: number
+  createTime: string
+  updateTime: string
+}
+
+export interface RoomAsset {
+  id: string
+  robotId: string
+  roomName: string
+  roomType: string
+  groupId?: string
+  groupName?: string
+  remark?: string
+  memberCount: number
+  members?: string[]
+  qrBase64?: string
+  aiEnabled: boolean
+  muted: boolean
+  lastMessage?: string
+  lastMessageAt?: string
+  createTime: string
+  updateTime: string
+}
+
+export interface ChatMessageItem {
+  id: string
+  roomId: string
+  robotId: string
+  roomName: string
+  direction: 'inbound' | 'outbound'
+  senderName?: string
+  msgType: string
+  content: string
+  mediaUrl?: string
+  atList?: string[]
+  contextMessages?: string[]
+  source: string
+  commandReqId?: string
+  status: string
+  createTime: string
+}
+
+export interface ContactItem {
+  id: string
+  robotId: string
+  name: string
+  remark?: string
+  phone?: string
+  tags?: string[]
+  rooms?: string[]
+  source?: string
+  createTime: string
+  updateTime: string
 }
 
 export interface CommandRecord {
@@ -264,5 +333,98 @@ export const DockBridgeAPI = {
     apiRequest<{ code: number; message: string; data: unknown }>('/thirdQa2', {
       method: 'POST',
       body: { spoken },
+    }),
+
+  // --- v0.2.0 Control Plane & CorpDock Open Integration APIs ---
+  listGroups: () => apiRequest<{ code: number; data: RoomGroup[] }>('/api/v1/groups'),
+  upsertGroup: (payload: Partial<RoomGroup>) =>
+    apiRequest<{ code: number; data: RoomGroup }>('/api/v1/groups', { method: 'POST', body: payload }),
+  updateGroup: (id: string, payload: Partial<RoomGroup>) =>
+    apiRequest<{ code: number; data: RoomGroup }>(`/api/v1/groups/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: payload,
+    }),
+  deleteGroup: (id: string) =>
+    apiRequest<{ code: number }>(`/api/v1/groups/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  broadcastGroup: (
+    id: string,
+    payload: { content?: string; atList?: string[]; fileUrl?: string; imageBase64?: string; source?: string },
+  ) =>
+    apiRequest<{ code: number; message: string; data: unknown[] }>(
+      `/api/v1/groups/${encodeURIComponent(id)}/broadcast`,
+      { method: 'POST', body: payload },
+    ),
+
+  listRooms: (params: { robotId?: string; groupId?: string; search?: string } = {}) => {
+    const q = new URLSearchParams()
+    if (params.robotId) q.set('robotId', params.robotId)
+    if (params.groupId) q.set('groupId', params.groupId)
+    if (params.search) q.set('search', params.search)
+    const qs = q.toString()
+    return apiRequest<{ code: number; data: RoomAsset[] }>(`/api/v1/rooms${qs ? `?${qs}` : ''}`)
+  },
+  upsertRoom: (payload: Partial<RoomAsset>) =>
+    apiRequest<{ code: number; data: RoomAsset }>('/api/v1/rooms', { method: 'POST', body: payload }),
+  updateRoom: (
+    id: string,
+    payload: { groupId?: string; remark?: string; roomType?: string; aiEnabled?: boolean; muted?: boolean },
+  ) =>
+    apiRequest<{ code: number; data: RoomAsset }>(`/api/v1/rooms/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: payload,
+    }),
+  deleteRoom: (id: string) =>
+    apiRequest<{ code: number }>(`/api/v1/rooms/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  syncRoom: (id: string) =>
+    apiRequest<{ code: number; message: string }>(`/api/v1/rooms/${encodeURIComponent(id)}/sync`, {
+      method: 'POST',
+    }),
+  roomMessages: (id: string, limit = 100) =>
+    apiRequest<{ code: number; data: ChatMessageItem[] }>(
+      `/api/v1/rooms/${encodeURIComponent(id)}/messages?limit=${limit}`,
+    ),
+  roomSend: (
+    id: string,
+    payload: {
+      content?: string
+      atList?: string[]
+      fileUrl?: string
+      imageBase64?: string
+      fileType?: string
+      objectName?: string
+      source?: string
+    },
+  ) =>
+    apiRequest<{ code: number; message: string; req_id?: string }>(
+      `/api/v1/rooms/${encodeURIComponent(id)}/send`,
+      { method: 'POST', body: payload },
+    ),
+
+  listContacts: (params: { robotId?: string; search?: string; tag?: string } = {}) => {
+    const q = new URLSearchParams()
+    if (params.robotId) q.set('robotId', params.robotId)
+    if (params.search) q.set('search', params.search)
+    if (params.tag) q.set('tag', params.tag)
+    const qs = q.toString()
+    return apiRequest<{ code: number; data: ContactItem[] }>(`/api/v1/contacts${qs ? `?${qs}` : ''}`)
+  },
+  upsertContact: (payload: Partial<ContactItem>) =>
+    apiRequest<{ code: number; data: ContactItem }>('/api/v1/contacts', { method: 'POST', body: payload }),
+  deleteContact: (id: string) =>
+    apiRequest<{ code: number }>(`/api/v1/contacts/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+
+  corpdockBootstrap: (payload: {
+    agentName: string
+    webhookUrl: string
+    groupName: string
+    description?: string
+    robotId: string
+    roomNames: string[]
+    replyMode: string
+    systemPrompt?: string
+  }) =>
+    apiRequest<{ code: number; message: string; data: unknown }>('/api/v1/integration/corpdock/bootstrap', {
+      method: 'POST',
+      body: payload,
     }),
 }

@@ -76,4 +76,38 @@ func TestSQLiteStorePersistenceAndFilter(t *testing.T) {
 	if len(cbs2) != 0 {
 		t.Fatalf("expected 0 callbacks after delete, got %d", len(cbs2))
 	}
+
+	// Verify v0.2.0 Enterprise Control Plane asset tables (Groups, Rooms, ChatMessages, Contacts)
+	grp, err := st2.UpsertRoomGroup(RoomGroup{
+		Name: "金华工地项目组", Description: "工地多模态巡检", AgentName: "CorpDock-SiteAgent", ReplyMode: "at_only",
+	})
+	if err != nil || grp.ID == "" {
+		t.Fatalf("UpsertRoomGroup: %v", err)
+	}
+	rm, err := st2.UpsertRoom(Room{
+		RobotID: "android-11", RoomName: "1群", GroupID: grp.ID, Remark: "外部群",
+		Members: []string{"葡萄农户-陈晨", "开心就好"}, AIEnabled: true,
+	})
+	if err != nil || rm.MemberCount != 2 {
+		t.Fatalf("UpsertRoom: %+v err=%v", rm, err)
+	}
+	if err := st2.SaveChatMessage(ChatMessage{
+		RoomID: rm.ID, RobotID: "android-11", RoomName: "1群", Direction: "inbound",
+		SenderName: "葡萄农户-陈晨", Content: "@陈晨 查下今天考勤", Source: "wecom", Status: "received",
+	}); err != nil {
+		t.Fatalf("SaveChatMessage: %v", err)
+	}
+	if _, err := st2.UpsertContact(Contact{
+		RobotID: "android-11", Name: "开心就好", Tags: []string{"客户"}, Rooms: []string{"1群"},
+	}); err != nil {
+		t.Fatalf("UpsertContact: %v", err)
+	}
+	msgsTimeline, err := st2.ListChatMessages(rm.ID, "", "", 20)
+	if err != nil || len(msgsTimeline) != 1 || msgsTimeline[0].Content != "@陈晨 查下今天考勤" {
+		t.Fatalf("ListChatMessages: %+v err=%v", msgsTimeline, err)
+	}
+	stats, err := st2.GetDashboardStats()
+	if err != nil || stats.TotalGroups != 1 || stats.TotalRooms != 1 || stats.TotalChatMessages != 1 || stats.TotalContacts != 1 {
+		t.Fatalf("GetDashboardStats: %+v err=%v", stats, err)
+	}
 }

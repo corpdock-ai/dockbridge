@@ -10,10 +10,15 @@ import (
 )
 
 func main() {
+	dsn := os.Getenv("DOCKBRIDGE_DSN")
+	if dsn == "" {
+		dsn = os.Getenv("DATABASE_URL")
+	}
 	cfg := gateway.Config{
 		Addr:          envOrDefault("DOCKBRIDGE_ADDR", ":8787"),
 		AuthToken:     os.Getenv("DOCKBRIDGE_AUTH_TOKEN"),
 		RulesPath:     envOrDefault("DOCKBRIDGE_RULES_PATH", "../rules/wecom-5.0.x.json"),
+		DSN:           dsn,
 		DBPath:        envOrDefault("DOCKBRIDGE_DB_PATH", "./data/dockbridge.db"),
 		WebDir:        envOrDefault("DOCKBRIDGE_WEB_DIR", "../web/dist"),
 		WebhookURL:    os.Getenv("DOCKBRIDGE_WEBHOOK_URL"),

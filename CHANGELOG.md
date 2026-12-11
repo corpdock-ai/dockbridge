@@ -2,6 +2,14 @@
 
 All notable changes to **DockBridge** are documented in this file.
 
+## [0.2.0] - 2026-12-11
+
+### Added
+- **PostgreSQL Production Storage (`pgx/v5`)**: Unified dual-engine `SQLStore` supporting PostgreSQL (`DOCKBRIDGE_DSN=postgres://...`) and SQLite fallback, with `docker-compose.yml` PostgreSQL service on port `5439`.
+- **Enterprise Control Plane 4-Layer Data Model**: Added `room_groups` (业务分组), `rooms` (群聊资产), `chat_messages` (统一双向聊天流), and `contacts` (联系人档案) with automatic harvesting from inbound messages and `512`/`515`/`239` command ACKs.
+- **CorpDock Open Integration API**: Exposed `/api/v1/groups` (+ `/broadcast`), `/api/v1/rooms` (+ `/sync`, `/messages`, `/send`), `/api/v1/contacts`, `/api/v1/integration/overview`, `/api/v1/integration/corpdock/bootstrap`, and `/api/v1/integration/rooms/create`.
+- **Upgraded React Control Plane (`web/`)**: Added 3-pane `群聊对话工作台` (bidirectional chat bubbles + quick `@` chips + image upload + room governance inspector), `业务分组与群资产` (group routing + 1-click group broadcast), `联系人档案 CRM`, `PostgreSQL` status badge, and live CorpDock Bootstrap tester.
+
 ## [0.1.0] - 2026-12-11
 
 ### Added

@@ -1,21 +1,46 @@
 services:
+  dockbridge-postgres:
+    image: "${DOCKBRIDGE_PG_IMAGE:-postgres:16-alpine}"
+    container_name: dockbridge-postgres
+    restart: unless-stopped
+    ports:
+      - "${DOCKBRIDGE_PG_PORT:-5439}:5432"
+    environment:
+      POSTGRES_USER: "${DOCKBRIDGE_PG_USER:-dockbridge}"
+      POSTGRES_PASSWORD: "${DOCKBRIDGE_PG_PASSWORD:-dockbridge}"
+      POSTGRES_DB: "${DOCKBRIDGE_PG_DB:-dockbridge}"
+    volumes:
+      - dockbridge_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DOCKBRIDGE_PG_USER:-dockbridge} -d ${DOCKBRIDGE_PG_DB:-dockbridge}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
   dockbridge-gateway:
     build:
       context: ./gateway
       dockerfile: Dockerfile
     container_name: dockbridge-gateway
     restart: unless-stopped
+    depends_on:
+      dockbridge-postgres:
+        condition: service_healthy
     ports:
       - "8787:8787"
     environment:
       DOCKBRIDGE_ADDR: ":8787"
       DOCKBRIDGE_AUTH_TOKEN: "${DOCKBRIDGE_AUTH_TOKEN:-change-me}"
       DOCKBRIDGE_RULES_PATH: "/app/rules/wecom-5.0.x.json"
-      DOCKBRIDGE_DB_PATH: "/app/data/dockbridge.db"
+      DOCKBRIDGE_DSN: "${DOCKBRIDGE_DSN:-postgres://dockbridge:dockbridge@dockbridge-postgres:5432/dockbridge?sslmode=disable}"
+      DOCKBRIDGE_WEB_DIR: "/app/web/dist"
       DOCKBRIDGE_WEBHOOK_URL: "${DOCKBRIDGE_WEBHOOK_URL:-}"
       DOCKBRIDGE_OPENAI_BASE_URL: "${DOCKBRIDGE_OPENAI_BASE_URL:-}"
       DOCKBRIDGE_OPENAI_API_KEY: "${DOCKBRIDGE_OPENAI_API_KEY:-}"
       DOCKBRIDGE_OPENAI_MODEL: "${DOCKBRIDGE_OPENAI_MODEL:-gpt-4o-mini}"
     volumes:
-      - ./rules:/app/rules:ro
-      - ./data:/app/data
+      - ./rules:/app/rules
+      - ./web/dist:/app/web/dist:ro
+
+volumes:
+  dockbridge_pgdata:

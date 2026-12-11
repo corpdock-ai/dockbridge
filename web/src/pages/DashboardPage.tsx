@@ -101,29 +101,29 @@ export default function DashboardPage({
         <KpiCard
           title="在线企微设备"
           value={String(stats?.onlineDevices ?? 0)}
-          sub={`历史已注册 ${allRobots.length} 台设备`}
+          sub={`历史已注册 ${allRobots.length} 台 · DB: ${(stats?.data.dbDriver ?? 'sqlite').toUpperCase()}`}
           icon={<Smartphone className="h-5 w-5 text-[#0D9468]" />}
           accent="emerald"
         />
         <KpiCard
-          title="累计下发指令"
-          value={String(total)}
-          sub={`成功 ${succeeded} · 失败 ${failed}`}
+          title="业务分组 / 纳管群聊"
+          value={`${stats?.data.totalGroups ?? 0} / ${stats?.data.totalRooms ?? 0}`}
+          sub={`联系人档案 ${stats?.data.totalContacts ?? 0} 位`}
+          icon={<MessageSquare className="h-5 w-5 text-[#0D9468]" />}
+          accent="emerald"
+        />
+        <KpiCard
+          title="双向聊天记录"
+          value={String(stats?.data.totalChatMessages ?? 0)}
+          sub={`累计指令 ${total}（成功率 ${successRate}%）`}
           icon={<Terminal className="h-5 w-5 text-[#0D9468]" />}
           accent="emerald"
         />
         <KpiCard
-          title="指令执行成功率"
-          value={`${successRate}%`}
-          sub={`平均耗时 ${stats?.data.avgLatencyMs ?? 0} ms`}
+          title="指令平均耗时"
+          value={`${stats?.data.avgLatencyMs ?? 0} ms`}
+          sub={`成功 ${succeeded} · 失败 ${failed}`}
           icon={<Activity className="h-5 w-5 text-[#0D9468]" />}
-          accent="emerald"
-        />
-        <KpiCard
-          title="群聊收消息审计"
-          value={String(stats?.data.totalInbounds ?? 0)}
-          sub="SQLite 持久化 · 支持上下文回溯"
-          icon={<MessageSquare className="h-5 w-5 text-[#0D9468]" />}
           accent="emerald"
         />
       </div>
@@ -136,7 +136,7 @@ export default function DashboardPage({
             <div>
               <h3 className="text-sm font-semibold text-[#18181B]">指令类型执行分布</h3>
               <p className="mt-0.5 text-xs text-[#8E95A2]">
-                按 WorkTool 指令编号统计成功与失败次数（实时读取自 SQLite）
+                按 WorkTool 指令编号统计成功与失败次数（实时读取自 {stats?.data.dbDriver === 'postgres' ? 'PostgreSQL' : 'SQLite'}）
               </p>
             </div>
             <button
@@ -240,16 +240,16 @@ export default function DashboardPage({
 
           <div className="mt-5 grid grid-cols-2 gap-2.5 border-t border-[#EBECEF] pt-4">
             <button
-              onClick={() => onNavigate('playground')}
+              onClick={() => onNavigate('chat')}
               className="rounded-xl bg-[#0D9468] px-3 py-2 text-xs font-medium text-white shadow-2xs transition hover:bg-[#0A7C57]"
             >
-              打开指令调试台
+              进入群聊工作台
             </button>
             <button
-              onClick={() => onNavigate('callbacks')}
+              onClick={() => onNavigate('groups')}
               className="rounded-xl border border-[#EBECEF] bg-white px-3 py-2 text-xs font-medium text-[#18181B] transition hover:bg-[#F8F9FA]"
             >
-              CorpDock 联动配置
+              管理分组与群资产
             </button>
           </div>
         </div>

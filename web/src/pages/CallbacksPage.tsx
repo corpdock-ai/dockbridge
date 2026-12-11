@@ -15,6 +15,11 @@ export default function CallbacksPage({ selectedRobot, refreshKey }: CallbacksPa
   const [toast, setToast] = useState<{ ok: boolean; text: string } | null>(null)
   const [qaReply, setQaReply] = useState('')
   const [copiedSnippet, setCopiedSnippet] = useState(false)
+  const [bootGroup, setBootGroup] = useState('CorpDock 业务联调组')
+  const [bootAgent, setBootAgent] = useState('CorpDock 多模态助手')
+  const [bootRooms, setBootRooms] = useState('1群, 2群')
+  const [bootWebhook, setBootWebhook] = useState('http://127.0.0.1:8080/api/v1/channels/dockbridge/webhook')
+  const [bootResp, setBootResp] = useState('')
 
   const load = async () => {
     if (!selectedRobot) return
@@ -60,17 +65,37 @@ export default function CallbacksPage({ selectedRobot, refreshKey }: CallbacksPa
     }
   }
 
+  const handleCorpDockBootstrap = async () => {
+    try {
+      const res = await DockBridgeAPI.corpdockBootstrap({
+        agentName: bootAgent.trim(),
+        webhookUrl: bootWebhook.trim(),
+        groupName: bootGroup.trim(),
+        robotId: selectedRobot || 'android-11-bot',
+        roomNames: bootRooms
+          .split(/[,，]/)
+          .map((s) => s.trim())
+          .filter(Boolean),
+        replyMode: 'at_only',
+      })
+      setBootResp(JSON.stringify(res, null, 2))
+      setToast({ ok: true, text: 'CorpDock 一键对接成功！业务分组、群聊绑定与回调已写入 PostgreSQL' })
+      await load()
+    } catch (e) {
+      setToast({ ok: false, text: e instanceof Error ? e.message : '一键对接失败' })
+    }
+  }
+
   const cfg = loadGatewayConfig()
-  const corpdockEnvSnippet = `# 在 CorpDock / 自研 Agent 中接入 DockBridge 企微通道
-DOCKBRIDGE_GATEWAY_URL=${cfg.baseUrl.trim() || 'http://127.0.0.1:8787'}
-DOCKBRIDGE_AUTH_TOKEN=${cfg.token || 'change-me'}
-DOCKBRIDGE_ROBOT_ID=${selectedRobot || 'android-11-bot'}
+  const corpdockEnvSnippet = `# CorpDock 一键接入开放接口（自动建业务分组 + 绑群 + 绑回调）
+POST ${cfg.baseUrl.trim() || 'http://127.0.0.1:8787'}/api/v1/integration/corpdock/bootstrap
+Authorization: Bearer ${cfg.token || 'change-me'}
 
-# 方向 1：企微群 @ -> 推送至 CorpDock 多模态大脑
-# 在网关启动参数配置 DOCKBRIDGE_OPENAI_BASE_URL=http://<corpdock-host>:8080/v1
+# 查询所有业务分组、纳管群聊与在线机器人状态
+GET  ${cfg.baseUrl.trim() || 'http://127.0.0.1:8787'}/api/v1/integration/overview
 
-# 方向 2：CorpDock 主动发消息/发图 -> 调用 DockBridge
-# POST /wework/sendRawMessage?robotId=${selectedRobot || 'android-11-bot'}`
+# 按业务分组一键群发消息/图片（所有群聊与聊天记录在本平台全程可视）
+POST ${cfg.baseUrl.trim() || 'http://127.0.0.1:8787'}/api/v1/groups/{groupId}/broadcast`
 
   return (
     <div className="space-y-6">
@@ -193,6 +218,49 @@ DOCKBRIDGE_ROBOT_ID=${selectedRobot || 'android-11-bot'}
             <pre className="overflow-x-auto rounded-xl border border-[#C5E6D8] bg-white p-3.5 font-mono text-[11px] leading-relaxed text-[#18181B]">
               {corpdockEnvSnippet}
             </pre>
+
+            <div className="mt-4 space-y-2 border-t border-[#C5E6D8] pt-3.5 text-xs">
+              <div className="font-medium text-[#18181B]">模拟 CorpDock 一键建组绑定（实测 Bootstrap 接口）</div>
+              <div className="grid grid-cols-2 gap-2">
+                <input
+                  value={bootGroup}
+                  onChange={(e) => setBootGroup(e.target.value)}
+                  placeholder="业务分组名"
+                  className="rounded-xl border border-[#C5E6D8] bg-white px-2.5 py-1.5 text-xs outline-none"
+                />
+                <input
+                  value={bootAgent}
+                  onChange={(e) => setBootAgent(e.target.value)}
+                  placeholder="Agent 名称"
+                  className="rounded-xl border border-[#C5E6D8] bg-white px-2.5 py-1.5 text-xs outline-none"
+                />
+              </div>
+              <input
+                value={bootRooms}
+                onChange={(e) => setBootRooms(e.target.value)}
+                placeholder="绑定群聊名，逗号分隔（如 1群, 2群）"
+                className="w-full rounded-xl border border-[#C5E6D8] bg-white px-2.5 py-1.5 text-xs outline-none"
+              />
+              <div className="flex gap-2">
+                <input
+                  value={bootWebhook}
+                  onChange={(e) => setBootWebhook(e.target.value)}
+                  placeholder="CorpDock Webhook URL"
+                  className="flex-1 rounded-xl border border-[#C5E6D8] bg-white px-2.5 py-1.5 font-mono text-[11px] outline-none"
+                />
+                <button
+                  onClick={() => void handleCorpDockBootstrap()}
+                  className="shrink-0 rounded-xl bg-[#0D9468] px-3.5 py-1.5 text-xs font-medium text-white hover:bg-[#0A7C57]"
+                >
+                  一键联调
+                </button>
+              </div>
+              {bootResp && (
+                <pre className="max-h-40 overflow-auto rounded-xl border border-[#C5E6D8] bg-white p-2.5 font-mono text-[10px] text-[#0B7A56]">
+                  {bootResp}
+                </pre>
+              )}
+            </div>
           </div>
 
           <div className="rounded-2xl border border-[#EBECEF] bg-white p-5 shadow-2xs">

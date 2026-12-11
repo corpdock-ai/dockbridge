@@ -68,6 +68,7 @@ data class GuardsConfig(
 data class SelectorConfig(
     @SerializedName("home_tab_message_text") val homeTabMessageText: String = "消息",
     @SerializedName("search_entry_desc") val searchEntryDesc: List<String> = listOf("搜索", "Search"),
+    @SerializedName("search_input_ids") val searchInputIds: List<String> = listOf("com.tencent.wework:id/m1t"),
     @SerializedName("search_input_class") val searchInputClass: String = "android.widget.EditText",
     @SerializedName("chat_list_classes") val chatListClasses: List<String> = listOf(
         "androidx.recyclerview.widget.RecyclerView",

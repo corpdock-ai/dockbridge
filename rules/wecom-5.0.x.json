@@ -20,6 +20,7 @@
   "selectors": {
     "home_tab_message_text": "消息",
     "search_entry_desc": ["搜索，按钮", "搜索", "Search"],
+    "search_input_ids": ["com.tencent.wework:id/m1t"],
     "search_input_class": "android.widget.EditText",
     "chat_list_classes": ["androidx.recyclerview.widget.RecyclerView", "android.widget.ListView"],
     "chat_input_class": "android.widget.EditText",

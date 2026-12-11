@@ -124,8 +124,9 @@ class WeComExecutor(
         delay(Random.nextLong(minDelay, maxDelay))
 
         for (targetTitle in item.titleList) {
-            if (!openRoomBySearch(targetTitle, rule)) {
-                return false to "未能通过搜索打开目标会话: $targetTitle"
+            ensureWeComForeground(rule)
+            if (!openRoomDirectOrSearch(targetTitle, rule)) {
+                return false to "未能打开目标会话: $targetTitle"
             }
             delay(rule.polling.postClickDelayMs)
 
@@ -175,6 +176,39 @@ class WeComExecutor(
         return inputNode.performAction(AccessibilityNodeInfo.ACTION_PASTE)
     }
 
+    private suspend fun ensureWeComForeground(rule: RuleConfig) {
+        val pkg = service.rootInActiveWindow?.packageName?.toString()
+        if (pkg == rule.targetPackage) return
+        val intent = service.packageManager.getLaunchIntentForPackage(rule.targetPackage)
+        if (intent != null) {
+            intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+            service.startActivity(intent)
+            delay(1500)
+        }
+    }
+
+    private suspend fun openRoomDirectOrSearch(targetTitle: String, rule: RuleConfig): Boolean {
+        val root = service.rootInActiveWindow
+        if (root != null) {
+            // Fast path: if already inside target chat, return true immediately
+            val currentTitle = readRoomTitle(root, rule)
+            if (currentTitle != null && (currentTitle == targetTitle || currentTitle.startsWith("$targetTitle("))) {
+                return true
+            }
+            // Fast path: if target room is directly visible on home chat list, tap it directly
+            val directHit = root.findAccessibilityNodeInfosByText(targetTitle)
+                ?.firstOrNull { node ->
+                    val t = node.text?.toString()?.trim()
+                    t == targetTitle && node.className?.toString() != rule.selectors.searchInputClass
+                }
+            if (directHit != null && HumanGesture.tapNodeOrBounds(service, directHit)) {
+                delay(rule.polling.postClickDelayMs)
+                return true
+            }
+        }
+        return openRoomBySearch(targetTitle, rule)
+    }
+
     private suspend fun openRoomBySearch(targetTitle: String, rule: RuleConfig): Boolean {
         val root = service.rootInActiveWindow ?: return false
         val searchEntry = findFirstByContentDesc(root, rule.selectors.searchEntryDesc)
@@ -184,16 +218,28 @@ class WeComExecutor(
         delay(rule.polling.postClickDelayMs)
 
         val searchRoot = service.rootInActiveWindow ?: return false
-        val edit = findFirstByClass(searchRoot, rule.selectors.searchInputClass) ?: return false
+        val edit = findFirstByIds(searchRoot, rule.selectors.searchInputIds)
+            ?: findFirstByClass(searchRoot, rule.selectors.searchInputClass)
+            ?: findFirstByClass(searchRoot, "android.widget.SearchView")
+            ?: return false
         if (!inputTextWithFallback(edit, targetTitle)) return false
         delay(900)
 
         val resultRoot = service.rootInActiveWindow ?: return false
         val matches = resultRoot.findAccessibilityNodeInfosByText(targetTitle)
         val targetNode = matches.firstOrNull { node ->
-            node.className?.toString() != rule.selectors.searchInputClass
+            val cls = node.className?.toString() ?: ""
+            cls != rule.selectors.searchInputClass && cls != "android.widget.SearchView"
         } ?: return false
         return HumanGesture.tapNodeOrBounds(service, targetNode)
+    }
+
+    private fun findFirstByIds(root: AccessibilityNodeInfo, ids: List<String>): AccessibilityNodeInfo? {
+        for (id in ids) {
+            val list = root.findAccessibilityNodeInfosByViewId(id)
+            if (!list.isNullOrEmpty()) return list.first()
+        }
+        return null
     }
 
     private suspend fun navigateBackToHome(rule: RuleConfig) {

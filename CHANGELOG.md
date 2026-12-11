@@ -2,6 +2,12 @@
 
 All notable changes to **DockBridge** are documented in this file.
 
+## [0.0.7] - 2026-12-11
+
+### Fixed & Improved
+- **WeCom 5.0.16 Search Input Fix**: Added `search_input_ids` (`com.tencent.wework:id/m1t`) and `SearchView` fallback for WeCom 5.0.16 search page.
+- **Home Fast-Path & Auto Foreground**: Tap directly when target room is visible on the home chat list, and automatically launch WeCom to foreground if the device returned to home screen.
+
 ## [0.0.6] - 2026-12-11
 
 ### Changed

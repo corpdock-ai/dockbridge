@@ -15,6 +15,7 @@ func main() {
 		AuthToken:     os.Getenv("DOCKBRIDGE_AUTH_TOKEN"),
 		RulesPath:     envOrDefault("DOCKBRIDGE_RULES_PATH", "../rules/wecom-5.0.x.json"),
 		DBPath:        envOrDefault("DOCKBRIDGE_DB_PATH", "./data/dockbridge.db"),
+		WebDir:        envOrDefault("DOCKBRIDGE_WEB_DIR", "../web/dist"),
 		WebhookURL:    os.Getenv("DOCKBRIDGE_WEBHOOK_URL"),
 		OpenAIBaseURL: os.Getenv("DOCKBRIDGE_OPENAI_BASE_URL"),
 		OpenAIAPIKey:  os.Getenv("DOCKBRIDGE_OPENAI_API_KEY"),

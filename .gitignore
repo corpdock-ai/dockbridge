@@ -24,6 +24,10 @@ android/*.aab
 android/keystore.properties
 android/*.jks
 
+# React Web Console
+web/node_modules/
+web/dist/
+
 # Env & Logs
 .env
 *.log

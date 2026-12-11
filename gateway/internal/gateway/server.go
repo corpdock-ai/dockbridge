@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	_ "embed"
@@ -82,6 +83,7 @@ type Config struct {
 	AuthToken     string
 	RulesPath     string
 	DBPath        string
+	WebDir        string
 	WebhookURL    string
 	OpenAIBaseURL string
 	OpenAIAPIKey  string
@@ -165,14 +167,15 @@ func (s *Server) ReloadRules() error {
 	return nil
 }
 
-// Handler builds the HTTP router for the gateway.
+// Handler builds the HTTP router for the gateway with CORS enabled for separated React frontends.
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /{$}", s.handleConsole)
 	mux.HandleFunc("GET /healthz", s.handleHealth)
 	mux.HandleFunc("GET /ws/device", s.handleDeviceWS)
+	mux.HandleFunc("GET /api/v1/stats", s.withAuth(s.handleStats))
 	mux.HandleFunc("GET /api/v1/devices", s.withAuth(s.handleListDevices))
 	mux.HandleFunc("GET /api/v1/rules", s.withAuth(s.handleGetRules))
+	mux.HandleFunc("PUT /api/v1/rules", s.withAuth(s.handleUpdateRules))
 	mux.HandleFunc("POST /api/v1/rules/reload", s.withAuth(s.handleReloadRules))
 	mux.HandleFunc("GET /api/v1/commands", s.withAuth(s.handleListCommands))
 	mux.HandleFunc("GET /api/v1/commands/{reqId}", s.withAuth(s.handleGetCommand))
@@ -181,7 +184,114 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /wework/clearQueue", s.withAuth(s.handleClearQueue))
 	mux.HandleFunc("POST /api/v1/send", s.withAuth(s.handleSendRawMessage))
 	s.registerWorkToolRoutes(mux)
-	return mux
+	mux.HandleFunc("GET /", s.handleFrontend)
+	return withCORS(mux)
+}
+
+func withCORS(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Access-Control-Allow-Origin", "*")
+		w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, X-Requested-With")
+		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
+		if r.Method == http.MethodOptions {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func (s *Server) handleFrontend(w http.ResponseWriter, r *http.Request) {
+	if dir := strings.TrimSpace(s.cfg.WebDir); dir != "" {
+		if info, err := os.Stat(dir); err == nil && info.IsDir() {
+			clean := strings.TrimPrefix(r.URL.Path, "/")
+			if clean != "" {
+				candidate := dir + "/" + clean
+				if fi, err := os.Stat(candidate); err == nil && !fi.IsDir() {
+					http.ServeFile(w, r, candidate)
+					return
+				}
+			}
+			indexFile := dir + "/index.html"
+			if _, err := os.Stat(indexFile); err == nil {
+				http.ServeFile(w, r, indexFile)
+				return
+			}
+		}
+	}
+	s.handleConsole(w, r)
+}
+
+func (s *Server) handleStats(w http.ResponseWriter, _ *http.Request) {
+	s.mu.RLock()
+	onlineIDs := make([]string, 0, len(s.devices))
+	for id := range s.devices {
+		onlineIDs = append(onlineIDs, id)
+	}
+	s.mu.RUnlock()
+
+	stats := &store.DashboardStats{
+		TypeBreakdown: make([]store.TypeStat, 0),
+		KnownRobots:   make([]string, 0),
+	}
+	if s.db != nil {
+		if st, err := s.db.GetDashboardStats(); err == nil && st != nil {
+			stats = st
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"code":          200,
+		"message":       "success",
+		"onlineDevices": len(onlineIDs),
+		"onlineIds":     onlineIDs,
+		"data":          stats,
+	})
+}
+
+func (s *Server) handleUpdateRules(w http.ResponseWriter, r *http.Request) {
+	raw, err := io.ReadAll(io.LimitReader(r.Body, 512*1024))
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"code": 400, "message": "read body failed"})
+		return
+	}
+	if !json.Valid(raw) {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"code": 400, "message": "rules payload is not valid JSON"})
+		return
+	}
+	var pretty bytes.Buffer
+	if err := json.Indent(&pretty, raw, "", "  "); err == nil {
+		raw = append(pretty.Bytes(), '\n')
+	}
+	if strings.TrimSpace(s.cfg.RulesPath) != "" {
+		if err := os.WriteFile(s.cfg.RulesPath, raw, 0o644); err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]any{"code": 500, "message": "write rules file failed: " + err.Error()})
+			return
+		}
+	}
+	s.mu.Lock()
+	s.rules = json.RawMessage(raw)
+	targets := make([]*deviceConn, 0, len(s.devices))
+	for _, dc := range s.devices {
+		targets = append(targets, dc)
+	}
+	s.mu.Unlock()
+
+	pushed := 0
+	for _, dc := range targets {
+		if err := dc.sendJSON(protocol.Envelope{
+			Cmd:     "sync_rules",
+			ReqID:   newReqID(),
+			RobotID: dc.robotID,
+			Payload: raw,
+		}); err == nil {
+			pushed++
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"code":           200,
+		"message":        "rules saved and broadcast",
+		"pushed_devices": pushed,
+	})
 }
 
 func (s *Server) handleConsole(w http.ResponseWriter, _ *http.Request) {

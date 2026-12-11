@@ -26,6 +26,22 @@ jobs:
       - run: go test -v -race ./...
       - run: go build -o bin/dockbridge-gateway ./cmd/dockbridge-gateway
 
+  web-react:
+    name: React Web Console (TypeCheck + Build)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+      - run: npm run build
+
   android-kotlin:
     name: Android Kotlin (Unit Test + Debug APK)
     runs-on: ubuntu-latest

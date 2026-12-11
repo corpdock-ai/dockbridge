@@ -67,6 +67,26 @@ type OnlineLog struct {
 	CreatedAt  time.Time `json:"createTime"`
 }
 
+// TypeStat aggregates command counts by WorkTool command type.
+type TypeStat struct {
+	Type      int `json:"type"`
+	Total     int `json:"total"`
+	Succeeded int `json:"succeeded"`
+	Failed    int `json:"failed"`
+}
+
+// DashboardStats summarizes persisted gateway activity for the React Console.
+type DashboardStats struct {
+	TotalCommands     int        `json:"totalCommands"`
+	SucceededCommands int        `json:"succeededCommands"`
+	FailedCommands    int        `json:"failedCommands"`
+	QueuedCommands    int        `json:"queuedCommands"`
+	TotalInbounds     int        `json:"totalInbounds"`
+	AvgLatencyMs      int64      `json:"avgLatencyMs"`
+	TypeBreakdown     []TypeStat `json:"typeBreakdown"`
+	KnownRobots       []string   `json:"knownRobots"`
+}
+
 // Store abstracts persistence so deployments can run zero-config SQLite by default
 // or swap in PostgreSQL later without changing gateway logic.
 type Store interface {
@@ -83,6 +103,7 @@ type Store interface {
 	DeleteCallbackByType(robotID string, cbType int) error
 	RecordOnlineEvent(robotID, event, remoteAddr string) error
 	ListOnlineLogs(robotID, datePrefix string, limit int) ([]OnlineLog, error)
+	GetDashboardStats() (*DashboardStats, error)
 	Close() error
 }
 
@@ -445,4 +466,59 @@ func (s *SQLiteStore) ListOnlineLogs(robotID, datePrefix string, limit int) ([]O
 		out = append(out, l)
 	}
 	return out, rows.Err()
+}
+
+func (s *SQLiteStore) GetDashboardStats() (*DashboardStats, error) {
+	stats := &DashboardStats{
+		TypeBreakdown: make([]TypeStat, 0),
+		KnownRobots:   make([]string, 0),
+	}
+	_ = s.db.QueryRow(`
+		SELECT
+			COUNT(*),
+			COALESCE(SUM(CASE WHEN status='succeeded' THEN 1 ELSE 0 END), 0),
+			COALESCE(SUM(CASE WHEN status='failed' THEN 1 ELSE 0 END), 0),
+			COALESCE(SUM(CASE WHEN status='queued' THEN 1 ELSE 0 END), 0),
+			COALESCE(CAST(AVG(CASE WHEN latency_ms > 0 THEN latency_ms END) AS INTEGER), 0)
+		FROM command_records`).Scan(
+		&stats.TotalCommands, &stats.SucceededCommands, &stats.FailedCommands, &stats.QueuedCommands, &stats.AvgLatencyMs,
+	)
+	_ = s.db.QueryRow(`SELECT COUNT(*) FROM inbound_messages`).Scan(&stats.TotalInbounds)
+
+	rows, err := s.db.Query(`
+		SELECT cmd_type, COUNT(*),
+			COALESCE(SUM(CASE WHEN status='succeeded' THEN 1 ELSE 0 END), 0),
+			COALESCE(SUM(CASE WHEN status='failed' THEN 1 ELSE 0 END), 0)
+		FROM command_records
+		WHERE cmd_type > 0
+		GROUP BY cmd_type
+		ORDER BY COUNT(*) DESC
+		LIMIT 12`)
+	if err == nil {
+		defer rows.Close()
+		for rows.Next() {
+			var ts TypeStat
+			if err := rows.Scan(&ts.Type, &ts.Total, &ts.Succeeded, &ts.Failed); err == nil {
+				stats.TypeBreakdown = append(stats.TypeBreakdown, ts)
+			}
+		}
+	}
+
+	rRows, err := s.db.Query(`
+		SELECT DISTINCT robot_id FROM (
+			SELECT robot_id FROM command_records
+			UNION SELECT robot_id FROM inbound_messages
+			UNION SELECT robot_id FROM robot_configs
+			UNION SELECT robot_id FROM robot_online_logs
+		) WHERE robot_id != '' ORDER BY robot_id ASC`)
+	if err == nil {
+		defer rRows.Close()
+		for rRows.Next() {
+			var rid string
+			if err := rRows.Scan(&rid); err == nil {
+				stats.KnownRobots = append(stats.KnownRobots, rid)
+			}
+		}
+	}
+	return stats, nil
 }

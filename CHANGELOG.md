@@ -2,6 +2,19 @@
 
 All notable changes to **DockBridge** are documented in this file.
 
+## [0.1.0] - 2026-12-11
+
+### Added
+- **Frontend-Backend Separated React Console (`web/`)**: Built with React 19 + TypeScript + Vite 6 + Tailwind CSS v4 + lucide-react + Recharts, aligned with CorpDock's `#0D9468` emerald-teal enterprise design system.
+- **6 Complete Console Modules**:
+  - `概览仪表盘`: Live KPIs, Recharts stacked bar chart of command distribution, robot status cards, recent executions.
+  - `设备与机器人`: WorkTool-compatible robot config (`openCallback`, `replyAll`, `callbackUrl`, `encryptType`, `secretKey`), online/offline logs, quick hardware/status probes (`513`/`500`), queue clear.
+  - `指令调试台 (28)`: Full searchable catalog of all 28 active recommended WorkTool commands with JSON editor, priority (`up`/`priority`) controls, local image-to-Base64 uploader, `cURL` generator, live execution polling, and inline QR preview.
+  - `消息与指令审计`: Paginated command & inbound Q&A audit logs with slide-over detail drawer.
+  - `回调与 CorpDock`: Webhook bindings (`type=0,1,5,6,7`), `/thirdQa2` test, and CorpDock Agent integration snippet.
+  - `控件规则热更`: Live JSON editor for `rules/wecom-5.0.x.json` with validation and one-click hot-broadcast to online Android devices.
+- **Go Gateway Enhancements**: Added global CORS middleware, `GET /api/v1/stats` SQLite aggregation, `PUT /api/v1/rules` save & hot-broadcast, and `DOCKBRIDGE_WEB_DIR` SPA static hosting.
+
 ## [0.0.18] - 2026-12-11
 
 ### Added

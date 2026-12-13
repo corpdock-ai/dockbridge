@@ -6,6 +6,8 @@
 
 *Apache-2.0 真开源 · 无 Hook / 无内存修改 / 免 Root · Android 11+ 按需无感截屏看图 · 外置 JSON 规则热更新 · 标准 REST / Webhook 接口与 CorpDock / OpenAI 生态*
 
+**简体中文** · [English](./README_EN.md)
+
 [![License](https://img.shields.io/badge/License-Apache%202.0-047857.svg)](LICENSE)
 [![Go](https://img.shields.io/badge/Gateway-Go%201.26-00ADD8?logo=go&logoColor=white)](https://go.dev)
 [![Kotlin](https://img.shields.io/badge/Android-Kotlin%20%28API%2030%2B%29-7F52FF?logo=kotlin&logoColor=white)](https://kotlinlang.org)
@@ -118,6 +120,14 @@ curl -X POST "http://127.0.0.1:8787/wework/sendRawMessage?robotId=android-11-bot
 4. 点击「开启无障碍」启用 `DockBridge 无障碍协作桥`，再切回企业微信「消息」首页保持亮屏即可。
 
 ---
+
+## corpdock-ai 开源生态
+
+欢迎关注 **[corpdock-ai](https://github.com/corpdock-ai)** 开源组织的全部自托管 AI 基础设施项目：
+
+- **[CorpDock（企坞）](https://github.com/corpdock-ai/corpdock)** — 开源企业级 AI Agent 办公工作台（`Go 1.26` · `React 19` · `pgvector` · 断网容器沙箱 · 飞书/钉钉/企业微信三端融合）
+- **[DockBridge（坞桥）](https://github.com/corpdock-ai/dockbridge)** — 100% 开源零 Hook 企业微信自托管无障碍 IM 网关（原生 `Kotlin` · `Go` WebSocket Hub · 多模态 Agent 桥接）
+- **[tencent-fde-tccp-prep](https://github.com/corpdock-ai/tencent-fde-tccp-prep)** — 腾讯云人工智能前沿部署工程师（FDE / TCCP）开源刷题与模拟考试系统（800 题全开源 · Docker 一键部署）
 
 ## 开源协议
 

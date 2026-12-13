@@ -4,7 +4,7 @@
 
 **100% 彻底开源、零云端中转、基于 Android 官方无障碍服务的原生 Kotlin + Go 企业微信协作网关**
 
-*Apache-2.0 真开源 · 无 Hook / 无内存修改 / 免 Root · Android 11+ 按需无感截屏看图 · 外置 JSON 规则热更新 · 兼容 WorkTool `sendRawMessage` 与 CorpDock / OpenAI 生态*
+*Apache-2.0 真开源 · 无 Hook / 无内存修改 / 免 Root · Android 11+ 按需无感截屏看图 · 外置 JSON 规则热更新 · 标准 REST / Webhook 接口与 CorpDock / OpenAI 生态*
 
 [![License](https://img.shields.io/badge/License-Apache%202.0-047857.svg)](LICENSE)
 [![Go](https://img.shields.io/badge/Gateway-Go%201.26-00ADD8?logo=go&logoColor=white)](https://go.dev)
@@ -64,13 +64,13 @@ flowchart LR
 
 - **V1 MVP（当前重点 · 极致稳定）**
   - [x] Go 自托管轻量网关：多设备 WebSocket Hub、心跳保活、Token 鉴权、外置规则热下发
-  - [x] 兼容 WorkTool 风格 `POST /wework/sendRawMessage`（`type=203` 发文本/`@`成员、`up=true` 优先插队）
+  - [x] 标准 HTTP 主动发消息接口 `POST /wework/sendRawMessage`（`type=203` 发文本/`@`成员、`up=true` 优先插队）
   - [x] 内置多模态桥接器：直连 [CorpDock（企坞）](https://github.com/corpdock-ai/corpdock) 或任意 OpenAI 兼容 `/v1/chat/completions` 接口（自动清洗 Markdown 符号）
   - [x] 原生 Kotlin 安卓端（minSdk 30）：无障碍首页巡检 `[有人@我]`、防语音/视频来电自动挂断、单线程协程队列、按需无感截屏、实时日志控制台
   - [ ] 真机实测校准 `rules/wecom-5.0.x.json` 精确控件 ID 并完成 24 小时连续稳定性压测
 - **V2 扩展（按需插件化）**
   - [ ] 支持发送图片/文件（`type=204`）、全群未读消息监听、多群并发冷却限流
-  - [ ] 兼容更多 WorkTool 合规查询与管理指令（群信息查询、会话列表同步等）
+  - [ ] 扩展更多合规查询与管理指令（群信息查询、会话列表同步等）
 
 ---
 
@@ -93,7 +93,7 @@ DOCKBRIDGE_OPENAI_API_KEY="cd_sk_你的密钥" \
 DOCKBRIDGE_OPENAI_MODEL="gpt-4o-mini"
 ```
 
-### 2. 调用主动发消息 API（兼容 WorkTool `sendRawMessage`）
+### 2. 调用主动发消息 API（`POST /wework/sendRawMessage`）
 
 ```bash
 curl -X POST "http://127.0.0.1:8787/wework/sendRawMessage?robotId=android-11-bot" \
